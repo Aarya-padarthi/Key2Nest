@@ -1,0 +1,81 @@
+import Link from "next/link";
+import { pageCtx, first, type Search } from "@/lib/page";
+import { can } from "@/lib/permissions";
+import { listDocuments, listFolders, type Folder } from "@/lib/services/documents";
+import { setting } from "@/lib/services/settings";
+import { PageHead, Denied } from "@/components/page";
+import { DataTable, FormButton } from "@/components/ui";
+
+export const metadata = { title: "Documents" };
+
+function Tree({ folders, parent, current }: { folders: Folder[]; parent: string | null; current?: string }) {
+  // A folder whose parent is not visible to the user is shown at the top level.
+  const ids = new Set(folders.map((f) => f.id));
+  const kids = folders.filter((f) => (parent === null ? !f.parent_id || !ids.has(f.parent_id) : f.parent_id === parent));
+  if (!kids.length) return null;
+  return (
+    <ul className={parent === null ? "tree" : undefined}>
+      {kids.map((f) => (
+        <li key={f.id}>
+          <Link href={`/documents?folder=${f.id}`} aria-current={current === f.id ? "true" : undefined}>{f.name}{f.doc_count > 0 && <span className="muted">{f.doc_count}</span>}</Link>
+          <Tree folders={folders} parent={f.id} current={current} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default async function Documents({ searchParams }: { searchParams: Search }) {
+  const { user, run } = await pageCtx();
+  if (!can(user, "documents.view")) return <Denied what="the document centre" />;
+  const sp = await searchParams;
+  const folderId = first(sp.folder);
+  const term = first(sp.q)?.trim();
+  const [folders, docs, provider] = await run(async (db) => [
+    await listFolders(db),
+    await listDocuments(db, { folderId: term ? undefined : folderId, search: term }),
+    await setting<string>(db, "documents.storage_provider", "local_synthetic"),
+  ] as const);
+  const folder = folders.find((f) => f.id === folderId);
+  return (
+    <>
+      <PageHead title="Document centre" description="Mirrors the approved Key2Nest Shared Drive structure. You see only the folders your role is permitted to open."
+        actions={can(user, "documents.create") && folders.length > 0 && (
+          <FormButton label="Upload document" variant="primary" defaultOpen={first(sp.new) === "1"}
+            spec={{ title: "Upload document", url: "/api/documents", multipart: true, success: "Document uploaded and recorded.", submitLabel: "Upload", redirect: "/documents/{id}",
+              fields: [
+                { name: "folder_id", label: "Folder", type: "select", required: true, wide: true, options: folders.map((f) => ({ value: f.id, label: f.path })) },
+                { name: "title", label: "Title", required: true }, { name: "category", label: "Category" },
+                { name: "description", label: "Description", type: "textarea" },
+                { name: "file", label: "File", type: "file", required: true, wide: true, help: "PDF, PNG, JPG, TXT, CSV, DOCX or XLSX. Synthetic/test files only in development." },
+              ] }} initial={{ folder_id: folderId ?? "" }} />
+        )} />
+      <div className="notice info" style={{ marginBottom: 14 }}>
+        Storage: <b>{provider === "local_synthetic" ? "local synthetic repository (development)" : "Google Drive — NOT CONNECTED"}</b>. The real Shared Drive is not connected, read or modified.
+        {provider !== "local_synthetic" && " Uploads will fail until the integration is authorised."}
+      </div>
+      <div className="grid" id="doc-grid" style={{ gridTemplateColumns: "minmax(0, 300px) minmax(0, 1fr)", alignItems: "start" }}>
+        <aside className="card" aria-label="Folders">
+          <h3 style={{ marginBottom: 8 }}>Folders</h3>
+          {folders.length === 0 ? <p className="muted">No folders are available to your role.</p> : <Tree folders={folders} parent={null} current={folderId} />}
+        </aside>
+        <div className="stack">
+          <form className="row" role="search" action="/documents">
+            <input type="search" name="q" defaultValue={term ?? ""} placeholder="Search documents you can access…" aria-label="Search documents" style={{ maxWidth: 420 }} />
+            <button className="btn" type="submit">Search</button>
+            {(term || folderId) && <Link href="/documents" className="small">Show all</Link>}
+          </form>
+          <h2>{term ? `Results for “${term}”` : folder ? folder.path.replaceAll("/", " / ") : "All accessible documents"}</h2>
+          <DataTable rows={docs}
+            columns={[
+              { key: "title", label: "Title", href: "/documents/{id}" }, { key: "category", label: "Category", hideSm: true },
+              { key: "folder_path", label: "Folder", hideSm: true }, { key: "current_version", label: "Version" },
+              { key: "uploaded_by_name", label: "Uploaded by", hideSm: true }, { key: "uploaded_at", label: "Updated", type: "datetime" },
+            ]}
+            searchKeys={["title", "category", "file_name", "folder_path"]} empty="No documents in this location yet." />
+        </div>
+      </div>
+      <style>{`@media (max-width: 860px) { #doc-grid { grid-template-columns: 1fr !important; } }`}</style>
+    </>
+  );
+}
