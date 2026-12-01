@@ -7,7 +7,8 @@ import { articleVersions, getArticle, listFeedback, relatedArticles } from "@/li
 import { listDocuments } from "@/lib/services/documents";
 import { renderMarkdown } from "@/lib/markdown";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, Badge, FormButton, fmt } from "@/components/ui";
+import { ActionButton, Badge, FormButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Wiki article" };
 

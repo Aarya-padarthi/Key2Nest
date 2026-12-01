@@ -3,7 +3,8 @@ import { pageCtx } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { feed } from "@/lib/services/announcements";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, fmt } from "@/components/ui";
+import { ActionButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Announcements" };
 

@@ -4,7 +4,8 @@ import { can } from "@/lib/permissions";
 import { dashboard } from "@/lib/services/dashboard";
 import { feed } from "@/lib/services/announcements";
 import { PageHead, Synthetic } from "@/components/page";
-import { Badge, fmt } from "@/components/ui";
+import { Badge } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Home" };
 

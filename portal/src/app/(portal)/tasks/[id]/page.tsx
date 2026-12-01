@@ -5,7 +5,8 @@ import { can } from "@/lib/permissions";
 import { AppError } from "@/lib/errors";
 import { getTask, listTasks } from "@/lib/services/tasks";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, Badge, FormButton, fmt } from "@/components/ui";
+import { ActionButton, Badge, FormButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Task" };
 

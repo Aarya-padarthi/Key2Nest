@@ -26,7 +26,7 @@ export default async function Compliance({ searchParams }: { searchParams: Searc
     training: await listResource(db, "training_records"),
     exceptions: all ? await listResource(db, "compliance_exceptions") : [],
     requirements: all ? await listResource(db, "training_requirements") : [],
-    window: Number((await db.query("select (value #>> '{}')::int as v from settings where key = 'compliance.deadline_window_days'")).rows[0]?.v ?? 60),
+    ...(await db.query("select (value #>> '{}')::int as win, current_date::text as today, (current_date + (value #>> '{}')::int)::text as lim from settings where key = 'compliance.deadline_window_days'")).rows[0] as { win: number; today: string; lim: string },
   }));
   const create = can(user, "compliance.create"), edit = can(user, "compliance.edit");
   const archive: RowAction[] = can(user, "compliance.archive") ? [{ label: "Archive", variant: "danger", method: "DELETE", url: "", confirm: "Archive this record? It is retained with its history but removed from active lists.", success: "Record archived." }] : [];
@@ -42,8 +42,7 @@ export default async function Compliance({ searchParams }: { searchParams: Searc
     { name: "owner_user_id", label: "Responsible owner", type: "select", options: d.l.users }, { name: "related_employee_id", label: "Related employee", type: "select", options: d.l.employees }, { name: "due_on", label: "Due on", type: "date" },
   ];
   const withEmp = (f: FieldDef[]): FieldDef[] => [{ name: "employee_id", label: "Employee", type: "select", options: d.l.employees, required: true, wide: true, createOnly: true }, ...f];
-  const today = new Date().toISOString().slice(0, 10);
-  const limit = new Date(Date.now() + d.window * 86400000).toISOString().slice(0, 10);
+  const today = d.today, limit = d.lim;
   const deadlines = [
     ...d.company.filter((r) => r.renewal_due_on && r.status === "active" && String(r.renewal_due_on) <= limit).map((r) => ({ id: "c" + r.id, kind: "Company licence renewal", subject: `${r.state} ${r.licence_type}`, due: r.renewal_due_on, owner: r.owner_name })),
     ...d.mlo.filter((r) => r.renewal_due_on && r.status === "active" && String(r.renewal_due_on) <= limit).map((r) => ({ id: "m" + r.id, kind: "MLO licence renewal", subject: `${r.employee_name} — ${r.state}`, due: r.renewal_due_on, owner: null })),
@@ -58,7 +57,7 @@ export default async function Compliance({ searchParams }: { searchParams: Searc
         <Synthetic />
         <Tabs base="/compliance" tabs={tabs} current={tab} />
         {tab === "deadlines" && <DataTable rows={deadlines} columns={[{ key: "kind", label: "Item" }, { key: "subject", label: "Subject" }, { key: "due", label: "Due", type: "date" }, { key: "owner", label: "Owner", hideSm: true }, { key: "flag", label: "Flag", type: "badge" }]}
-          filters={[{ key: "kind", label: "Items" }]} empty={`No renewals due within ${d.window} days, outstanding training or missing information.`} />}
+          filters={[{ key: "kind", label: "Items" }]} empty={`No renewals due within ${d.win} days, outstanding training or missing information.`} />}
         {tab === "company" && <>
           {create && <div><FormButton label="Add company licence" variant="primary" spec={{ title: "Add company licence", url: "/api/r/company_licences", fields: companyFields, success: "Company licence recorded." }} initial={{ status: "pending" }} /></div>}
           <DataTable rows={d.company} columns={[{ key: "state", label: "State" }, { key: "licence_type", label: "Type" }, { key: "licence_number", label: "Number", hideSm: true }, { key: "status", label: "Status", type: "badge" }, { key: "renewal_due_on", label: "Renewal due", type: "date" }, { key: "owner_name", label: "Owner", hideSm: true }]}

@@ -7,7 +7,8 @@ import { getAnnouncement } from "@/lib/services/announcements";
 import { listDocuments } from "@/lib/services/documents";
 import { announcementFields } from "@/lib/announce-fields";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, Badge, FormButton, fmt } from "@/components/ui";
+import { ActionButton, Badge, FormButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Announcement" };
 

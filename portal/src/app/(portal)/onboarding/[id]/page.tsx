@@ -5,7 +5,8 @@ import { can } from "@/lib/permissions";
 import { AppError } from "@/lib/errors";
 import { getOnboarding } from "@/lib/services/workflows";
 import { PageHead, Pending } from "@/components/page";
-import { ActionButton, Badge, fmt } from "@/components/ui";
+import { ActionButton, Badge } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Onboarding workflow" };
 

@@ -18,7 +18,7 @@ export interface DocumentStorage {
 
 class LocalSyntheticStorage implements DocumentStorage {
   readonly provider = "local_synthetic" as const;
-  private root = resolve(process.env.K2N_STORAGE_DIR || ".data/documents");
+  private root = resolve(/* turbopackIgnore: true */ process.env.K2N_STORAGE_DIR || ".data/documents");
   private path(ref: string) {
     if (!/^[0-9a-f-]{36}$/.test(ref)) throw new AppError(500, "storage_error", "Invalid storage reference.");
     return join(this.root, ref);

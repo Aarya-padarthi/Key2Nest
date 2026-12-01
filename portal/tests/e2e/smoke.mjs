@@ -1,0 +1,239 @@
+// Browser smoke test against a running DEVELOPMENT server (npm run dev) with the synthetic dataset.
+// Signs in as every role, opens every page reachable from that role's navigation, exercises the
+// main admin flows through the real UI, and checks desktop and mobile layouts.
+import { createRequire } from "node:module";
+// Playwright is not a project dependency; it is resolved from the machine (npm i -g playwright, or npm i -D playwright).
+const { chromium, devices } = createRequire(import.meta.url)("playwright");
+import { mkdirSync, writeFileSync } from "node:fs";
+
+const BASE = process.env.K2N_E2E_URL || "http://localhost:3000";
+const SHOTS = ".data/screens";
+mkdirSync(SHOTS, { recursive: true });
+const problems = [];
+const note = (m) => { problems.push(m); console.log("  ✗ " + m); };
+const ok = (m) => console.log("  ✓ " + m);
+const ROLES = ["founder", "superadmin", "itadmin", "opsadmin", "hradmin", "complianceadmin", "financeadmin", "mlo", "processor", "employee", "readonly"];
+
+const browser = await chromium.launch();
+
+async function session(role, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...opts });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => note(`[${role}] page error on ${page.url()}: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error" && !/favicon|Failed to load resource/.test(m.text())) note(`[${role}] console error on ${page.url()}: ${m.text().slice(0, 200)}`); });
+  page.on("response", (r) => { if (r.status() >= 500) note(`[${role}] HTTP ${r.status()} ${r.url()}`); });
+  await page.goto(BASE + "/login");
+  await page.fill("#dev-email", `synthetic.${role}@key2nesthomeloans.com`);
+  await page.click("text=Sign in as synthetic user");
+  await page.waitForURL(BASE + "/");
+  await page.waitForSelector("h1");
+  return { ctx, page };
+}
+async function settled(page) {
+  await page.waitForLoadState("networkidle");
+  await page.waitForSelector("[aria-busy=true]", { state: "detached" });
+}
+async function check(page, role, path) {
+  await page.goto(BASE + path);
+  await settled(page);
+  const body = await page.locator("main").innerText();
+  if (/could not be loaded|Application error|Internal Server Error/i.test(body)) note(`[${role}] ${path} failed to render`);
+  const overflow = await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+  if (overflow > 2) note(`[${role}] ${path} overflows horizontally by ${overflow}px at ${page.viewportSize().width}px`);
+  return body;
+}
+
+// ── 1. Login screen ──
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.goto(BASE + "/employees");
+  if (!page.url().includes("/login")) note("unauthenticated visit to /employees was not redirected to /login");
+  await page.screenshot({ path: `${SHOTS}/01-login.png` });
+  await page.fill("#dev-email", "synthetic.suspended@key2nesthomeloans.com");
+  await page.click("text=Sign in as synthetic user");
+  await page.waitForSelector("text=Access denied");
+  await page.fill("#dev-email", "someone@gmail.com");
+  await page.click("text=Sign in as synthetic user");
+  await page.waitForSelector("text=Access denied");
+  ok("login screen: redirect, suspended and unknown accounts refused");
+  await ctx.close();
+}
+
+// ── 2. Every role: every navigation link, every tab, first detail page ──
+for (const role of ROLES) {
+  console.log(`\n${role}`);
+  const { ctx, page } = await session(role);
+  const links = await page.$$eval("nav.nav a", (as) => as.map((a) => a.getAttribute("href")));
+  let pages = 0;
+  for (const href of links) {
+    await check(page, role, href);
+    pages++;
+    const tabs = await page.$$eval("nav.tabs a", (as) => as.map((a) => a.getAttribute("href")));
+    for (const t of tabs) { await check(page, role, t); pages++; }
+  }
+  for (const list of ["/employees", "/tasks", "/wiki", "/documents", "/announcements", "/onboarding"]) {
+    if (!links.includes(list)) continue;
+    await page.goto(BASE + list);
+    await settled(page);
+    const first = await page.$("main table tbody a, main article h2 a");
+    if (first) { const href = await first.getAttribute("href"); await check(page, role, href); pages++; }
+  }
+  await check(page, role, "/profile"); pages++;
+  // pages outside the role's navigation must show the restricted notice, not data
+  for (const p of ["/finance", "/admin", "/admin/audit", "/mortgage", "/admin/security"]) {
+    if (links.includes(p)) continue;
+    const body = await check(page, role, p);
+    if (!/Access restricted/.test(body)) note(`[${role}] ${p} is not in the navigation but rendered content`);
+  }
+  ok(`${pages} pages rendered without errors; restricted pages blocked`);
+  await ctx.close();
+}
+
+// ── 3. Admin flows through the real UI ──
+console.log("\nUI flows");
+const stamp = Date.now().toString(36);
+{
+  const { ctx, page } = await session("hradmin", { deviceScaleFactor: 2 });
+  await page.screenshot({ path: `${SHOTS}/02-dashboard-admin.png` });
+  // global search
+  await page.fill('input[aria-label="Search the portal"]', "Harper");
+  await page.waitForSelector(".search .pop a");
+  ok("global search returns results");
+  // quick action → add employee form
+  await page.click("text=Quick actions");
+  await page.click('[role=menu] >> text=Add employee');
+  await page.waitForSelector("[role=dialog]");
+  await page.click("[role=dialog] button[type=submit]"); // empty submit → browser/server validation, no record
+  await page.fill("#f-first_name", "Browser");
+  await page.fill("#f-last_name", `Tester-${stamp}`);
+  await page.fill("#f-work_email", "synthetic.mlo@key2nesthomeloans.com"); // duplicate on purpose
+  await page.fill("#f-designation", "Mortgage Loan Originator");
+  await page.selectOption("#f-department", "Sales");
+  await page.selectOption("#f-job_category", "mlo");
+  await page.fill("#f-joining_date", "2027-02-01");
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForSelector("[role=dialog] >> text=already exists");
+  ok("duplicate employee is refused with a clear message and the form stays open");
+  await page.fill("#f-work_email", `browser.${stamp}@key2nesthomeloans.com`);
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForURL(/\/employees\/[0-9a-f-]{36}$/);
+  await settled(page);
+  const profile = await page.locator("main").innerText();
+  const code = profile.match(/K2N-E-\d{4}/)?.[0];
+  if (!code) note("new employee profile does not show an Employee ID");
+  if (!/Collect signed onboarding documents/.test(profile)) note("new employee profile does not show generated onboarding stages");
+  if (!/BSA\/AML Training/.test(profile)) note("new employee profile does not show the initial training record");
+  ok(`employee created through the form → ${code}, onboarding + training generated`);
+  await page.screenshot({ path: `${SHOTS}/03-employee-profile.png`, fullPage: true });
+  const empUrl = page.url();
+  // edit → dependent views
+  await page.click("text=Edit employee");
+  await page.fill("#f-designation", "Senior Mortgage Loan Originator");
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForSelector("[role=dialog]", { state: "detached" });
+  await page.waitForSelector("text=Senior Mortgage Loan Originator");
+  // refresh persistence
+  await page.reload();
+  await settled(page);
+  if (!(await page.locator("main").innerText()).includes("Senior Mortgage Loan Originator")) note("edit did not persist after reload");
+  ok("edit persisted after reload");
+  // onboarding: complete a stage with a note
+  await page.click("text=Open workflow");
+  await page.waitForURL(/\/onboarding\//);
+  await settled(page);
+  await page.screenshot({ path: `${SHOTS}/04-onboarding.png`, fullPage: true });
+  await page.locator(".stage", { hasText: "Collect signed onboarding documents" }).getByRole("button", { name: "Complete" }).click();
+  await page.fill("[role=dialog] textarea", "Documents filed (browser test)");
+  await page.click("[role=dialog] >> text=Confirm");
+  await page.waitForSelector("[role=dialog]", { state: "detached" });
+  await page.waitForFunction(() => /Verify NMLS record and request sponsorship[\s\S]{0,200}ready/i.test(document.querySelector("main").innerText));
+  ok("completing a stage unblocked its dependent stage");
+  // document upload through the form
+  await page.goto(BASE + "/documents?new=1");
+  await page.waitForSelector("[role=dialog]");
+  const folder = await page.$eval("#f-folder_id", (s) => [...s.options].find((o) => o.text.endsWith("Policies")).value);
+  await page.selectOption("#f-folder_id", folder);
+  await page.fill("#f-title", `Browser upload ${stamp}`);
+  await page.setInputFiles("#f-file", { name: "browser-upload.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic browser upload\n") });
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForURL(/\/documents\/[0-9a-f-]{36}$/);
+  await settled(page);
+  const frame = page.frameLocator("iframe.preview");
+  await frame.locator("body").waitFor();
+  if (!(await frame.locator("body").innerText()).includes("Synthetic browser upload")) note("document preview does not show the uploaded content");
+  ok("document uploaded through the form and previewed");
+  await page.screenshot({ path: `${SHOTS}/05-document.png` });
+  // logout
+  await page.click('button[aria-label^="Account menu"]');
+  await page.click("text=Sign out");
+  await page.waitForURL(/\/login/);
+  await page.goto(empUrl);
+  if (!page.url().includes("/login")) note("after sign-out a protected page was still reachable");
+  ok("sign-out ends the session");
+  await ctx.close();
+}
+{
+  // wiki: author → approver → reader
+  const title = `Browser article ${stamp}`;
+  const a = await session("opsadmin");
+  await a.page.goto(BASE + "/wiki/new");
+  await a.page.fill("#f-title", title);
+  await a.page.selectOption("#f-category", "Policies and procedures");
+  await a.page.fill("#f-body", "# Purpose\n\nSynthetic **browser test** article.\n\n- one\n- two");
+  await a.page.click("text=Save draft");
+  await a.page.waitForURL(/\/wiki\/browser-article/);
+  await settled(a.page);
+  const slug = new URL(a.page.url()).pathname;
+  await a.page.click("text=Submit for approval");
+  await a.page.waitForSelector("text=in review");
+  await a.ctx.close();
+  const r = await session("employee");
+  await r.page.goto(BASE + slug);
+  await settled(r.page);
+  if (!/Not found/.test(await r.page.locator("main").innerText())) note("employee can open an unpublished article");
+  const f = await session("founder");
+  await f.page.goto(BASE + "/approvals");
+  await settled(f.page);
+  await f.page.locator("li", { hasText: title }).getByRole("button", { name: "Approve & publish" }).click();
+  await f.page.waitForFunction((t) => !document.querySelector("main").innerText.includes(t), title);
+  await f.ctx.close();
+  await r.page.goto(BASE + slug);
+  await settled(r.page);
+  const text = await r.page.locator("main").innerText();
+  if (!text.includes("Purpose") || !text.includes("browser test")) note("published article is not readable by an employee");
+  ok("wiki: draft hidden → submitted → approved by a second person → visible to employees");
+  await r.page.screenshot({ path: `${SHOTS}/06-wiki-article.png` });
+  await r.ctx.close();
+}
+
+// ── 4. Mobile ──
+{
+  const { ctx, page } = await session("opsadmin", { ...devices["iPhone 13"] });
+  for (const p of ["/", "/employees", "/tasks", "/wiki", "/documents", "/compliance", "/mortgage", "/admin/workflows"]) await check(page, "mobile", p);
+  await page.goto(BASE + "/");
+  await settled(page);
+  await page.screenshot({ path: `${SHOTS}/07-mobile-dashboard.png` });
+  await page.click('button[aria-label="Open navigation"]');
+  await page.waitForSelector(".sidebar.open");
+  await page.screenshot({ path: `${SHOTS}/08-mobile-nav.png` });
+  await page.click(".sidebar.open >> text=Employees");
+  await page.waitForURL(/\/employees/);
+  await settled(page);
+  if (await page.$(".sidebar.open")) note("mobile drawer stayed open after navigation");
+  await page.click("text=Add employee");
+  await page.waitForSelector("[role=dialog]");
+  await page.screenshot({ path: `${SHOTS}/09-mobile-form.png` });
+  ok("mobile: pages fit the viewport, drawer navigation and forms work");
+  await ctx.close();
+}
+{
+  const { ctx, page } = await session("founder", { deviceScaleFactor: 2 });
+  await page.screenshot({ path: `${SHOTS}/10-dashboard-management.png`, fullPage: true });
+  await ctx.close();
+}
+
+await browser.close();
+writeFileSync(`${SHOTS}/result.json`, JSON.stringify({ problems }, null, 2));
+console.log(problems.length ? `\n${problems.length} PROBLEM(S)` : "\nAll browser checks passed.");
+process.exit(problems.length ? 1 : 0);

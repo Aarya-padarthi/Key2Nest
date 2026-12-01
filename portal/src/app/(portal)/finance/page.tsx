@@ -3,7 +3,8 @@ import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
 import { listDocuments } from "@/lib/services/documents";
 import { PageHead, Tabs, Denied, Synthetic, Pending } from "@/components/page";
-import { DataTable, FormButton, fmt, type FieldDef, type RowAction } from "@/components/ui";
+import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Finance & Accounting" };
 

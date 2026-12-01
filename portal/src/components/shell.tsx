@@ -39,13 +39,14 @@ export function Icon({ name }: { name: string }) {
   );
 }
 
-function usePopover() {
+/** A button with a dismissable panel (click away or Escape closes it). */
+function Popover({ trigger, children }: { trigger: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", esc);
     return () => {
@@ -53,7 +54,70 @@ function usePopover() {
       document.removeEventListener("keydown", esc);
     };
   }, [open]);
-  return { open, setOpen, ref };
+  return (
+    <div style={{ position: "relative" }} ref={ref}>
+      {trigger(open, () => setOpen((o) => !o))}
+      {open && children(() => setOpen(false))}
+    </div>
+  );
+}
+
+/** Global search. Results come from the server and contain only records the user may open. */
+function SearchBox() {
+  const router = useRouter();
+  const [term, setTerm] = useState("");
+  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, []);
+
+  function change(value: string) {
+    setTerm(value);
+    setOpen(true);
+    setHits(null);
+    if (timer.current) clearTimeout(timer.current);
+    const t = value.trim();
+    if (t.length < 2) return;
+    const mine = ++seq.current;
+    timer.current = setTimeout(() => {
+      apiFetch<Hit[]>(`/api/search?q=${encodeURIComponent(t)}`)
+        .then((r) => { if (mine === seq.current) setHits(r); })
+        .catch(() => { if (mine === seq.current) setHits([]); });
+    }, 220);
+  }
+
+  return (
+    <div className="search" ref={ref} role="search">
+      <Icon name="search" />
+      <input type="search" aria-label="Search the portal" placeholder="Search employees, wiki, documents, tasks…" value={term}
+        onChange={(e) => change(e.target.value)} onFocus={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === "Enter" && hits?.[0]) { setOpen(false); router.push(hits[0].href); } }} />
+      {open && term.trim().length >= 2 && (
+        <div className="pop left" aria-live="polite">
+          {hits === null ? <div className="pop-item muted">Searching…</div>
+            : hits.length === 0 ? <div className="pop-item muted">No results you have access to.</div>
+            : hits.map((h, i) => (
+              <Link key={i} href={h.href} className="pop-item" onClick={() => setOpen(false)}>
+                <span className="badge" style={{ marginRight: 8 }}>{h.type}</span>{h.title}
+                {h.detail && <span className="muted small"> · {h.detail}</span>}
+              </Link>
+            ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Shell({ user, nav, quick, children }: {
@@ -63,31 +127,13 @@ export function Shell({ user, nav, quick, children }: {
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [drawer, setDrawer] = useState(false);
-  const [term, setTerm] = useState("");
-  const [hits, setHits] = useState<Hit[] | null>(null);
-  const [searching, setSearching] = useState(false);
   const [notes, setNotes] = useState<Note[]>([]);
-  const search = usePopover(), bell = usePopover(), add = usePopover(), me = usePopover();
-  const closeSearch = search.setOpen;
-
-  useEffect(() => { setDrawer(false); closeSearch(false); }, [pathname, closeSearch]);
 
   const loadNotes = useCallback(() => {
     apiFetch<Note[]>("/api/notifications").then(setNotes).catch(() => {});
   }, []);
   useEffect(() => { loadNotes(); }, [loadNotes, pathname]);
-
-  useEffect(() => {
-    const t = term.trim();
-    if (t.length < 2) { setHits(null); return; }
-    setSearching(true);
-    const h = setTimeout(() => {
-      apiFetch<Hit[]>(`/api/search?q=${encodeURIComponent(t)}`).then(setHits).catch(() => setHits([])).finally(() => setSearching(false));
-    }, 220);
-    return () => clearTimeout(h);
-  }, [term]);
 
   const unread = notes.filter((n) => !n.read_at).length;
   const initials = user.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
@@ -97,6 +143,8 @@ export function Shell({ user, nav, quick, children }: {
 
   async function logout() {
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    // A full reload is intended: it discards every piece of in-memory state from the session.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/login");
   }
 
@@ -105,7 +153,7 @@ export function Shell({ user, nav, quick, children }: {
       <a href="#main" className="sr-only">Skip to content</a>
       <div className="shell">
         <aside className={`sidebar ${drawer ? "open" : ""}`} aria-label="Primary">
-          <Link href="/" className="brand" aria-label="Key2Nest Home Loans — portal home">
+          <Link href="/" className="brand" aria-label="Key2Nest Home Loans — portal home" onClick={() => setDrawer(false)}>
             <Image src="/brand/Logo_DV-1x.png" alt="Key2Nest Home Loans" width={74} height={74} priority />
             <span>Internal<br />Portal</span>
           </Link>
@@ -114,7 +162,7 @@ export function Shell({ user, nav, quick, children }: {
               <div key={g.title}>
                 <div className="nav-group">{g.title}</div>
                 {g.items.map((i) => (
-                  <Link key={i.href} href={i.href} aria-current={current === i.href ? "page" : undefined}><Icon name={i.icon} />{i.label}</Link>
+                  <Link key={i.href} href={i.href} aria-current={current === i.href ? "page" : undefined} onClick={() => setDrawer(false)}><Icon name={i.icon} />{i.label}</Link>
                 ))}
               </div>
             ))}
@@ -125,58 +173,40 @@ export function Shell({ user, nav, quick, children }: {
         <div className="main">
           <header className="topbar">
             <button type="button" className="icon-btn menu-btn" aria-label="Open navigation" aria-expanded={drawer} onClick={() => setDrawer(true)}><Icon name="menu" /></button>
-            <div className="search" ref={search.ref} role="search">
-              <Icon name="search" />
-              <input type="search" aria-label="Search the portal" placeholder="Search employees, wiki, documents, tasks…" value={term}
-                onChange={(e) => { setTerm(e.target.value); search.setOpen(true); }} onFocus={() => search.setOpen(true)}
-                onKeyDown={(e) => { if (e.key === "Enter" && hits?.[0]) router.push(hits[0].href); }} />
-              {search.open && term.trim().length >= 2 && (
-                <div className="pop left" aria-live="polite">
-                  {searching && !hits ? <div className="pop-item muted">Searching…</div>
-                    : hits && hits.length === 0 ? <div className="pop-item muted">No results you have access to.</div>
-                    : hits?.map((h, i) => (
-                      <Link key={i} href={h.href} className="pop-item">
-                        <span className="badge" style={{ marginRight: 8 }}>{h.type}</span>{h.title}
-                        {h.detail && <span className="muted small"> · {h.detail}</span>}
-                      </Link>
-                    ))}
-                </div>
-              )}
-            </div>
+            <SearchBox key={pathname} />
             <span style={{ flex: 1 }} />
             {quick.length > 0 && (
-              <div style={{ position: "relative" }} ref={add.ref}>
-                <button type="button" className="btn primary" aria-haspopup="menu" aria-expanded={add.open} onClick={() => add.setOpen(!add.open)}><Icon name="plus" /><span className="hide-sm">Quick actions</span></button>
-                {add.open && <div className="pop end" role="menu">{quick.map((q) => <Link key={q.href} href={q.href} role="menuitem" className="pop-item" onClick={() => add.setOpen(false)}>{q.label}</Link>)}</div>}
-              </div>
+              <Popover trigger={(open, toggle) => <button type="button" className="btn primary" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><Icon name="plus" /><span className="hide-sm">Quick actions</span></button>}>
+                {(close) => <div className="pop end" role="menu">{quick.map((q) => <Link key={q.href} href={q.href} role="menuitem" className="pop-item" onClick={close}>{q.label}</Link>)}</div>}
+              </Popover>
             )}
-            <div style={{ position: "relative" }} ref={bell.ref}>
-              <button type="button" className="icon-btn" aria-label={`Notifications, ${unread} unread`} aria-expanded={bell.open} onClick={() => bell.setOpen(!bell.open)}>
+            <Popover trigger={(open, toggle) => (
+              <button type="button" className="icon-btn" aria-label={`Notifications, ${unread} unread`} aria-expanded={open} onClick={toggle}>
                 <Icon name="bell" />{unread > 0 && <span className="dot">{unread}</span>}
               </button>
-              {bell.open && (
-                <div className="pop end" style={{ width: 340 }}>
+            )}>
+              {(close) => (
+                <div className="pop end" style={{ width: 340, maxWidth: "calc(100vw - 28px)" }}>
                   <div className="pop-head">Notifications
                     {unread > 0 && <button type="button" className="btn sm" onClick={() => apiFetch("/api/notifications", { method: "POST", body: {} }).then(loadNotes).catch(() => {})}>Mark all read</button>}
                   </div>
                   {notes.length === 0 ? <div className="pop-item muted">You have no notifications.</div> : notes.map((n) => (
-                    <Link key={n.id} href={n.href ?? "/"} className="pop-item" onClick={() => bell.setOpen(false)} style={{ fontWeight: n.read_at ? 400 : 600 }}>
+                    <Link key={n.id} href={n.href ?? "/"} className="pop-item" onClick={close} style={{ fontWeight: n.read_at ? 400 : 600 }}>
                       {n.title}{n.body && <span className="muted small" style={{ display: "block", fontWeight: 400 }}>{n.body}</span>}
                     </Link>
                   ))}
                 </div>
               )}
-            </div>
-            <div style={{ position: "relative" }} ref={me.ref}>
-              <button type="button" className="avatar" aria-label={`Account menu for ${user.name}`} aria-haspopup="menu" aria-expanded={me.open} onClick={() => me.setOpen(!me.open)}>{initials}</button>
-              {me.open && (
+            </Popover>
+            <Popover trigger={(open, toggle) => <button type="button" className="avatar" aria-label={`Account menu for ${user.name}`} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>{initials}</button>}>
+              {(close) => (
                 <div className="pop end" role="menu">
                   <div className="pop-item" style={{ cursor: "default" }}><b>{user.name}</b><span className="muted small" style={{ display: "block" }}>{user.email}<br />{user.roleName}</span></div>
-                  <Link href="/profile" role="menuitem" className="pop-item" onClick={() => me.setOpen(false)}>My profile</Link>
+                  <Link href="/profile" role="menuitem" className="pop-item" onClick={close}>My profile</Link>
                   <button type="button" role="menuitem" className="pop-item" onClick={logout}>Sign out</button>
                 </div>
               )}
-            </div>
+            </Popover>
           </header>
           <main className="content" id="main">{children}</main>
         </div>

@@ -12,6 +12,8 @@ export function DevLogin() {
     setBusy(true);
     setError("");
     const res = await fetch("/api/auth/dev-login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) }).catch(() => null);
+    // Full reload so the server renders the signed-in shell from scratch.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     if (res?.ok) return window.location.assign("/");
     const json = await res?.json().catch(() => null);
     setError(json?.error?.message ?? "Sign-in failed.");

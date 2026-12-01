@@ -4,7 +4,8 @@ import { can } from "@/lib/permissions";
 import { q } from "@/lib/db";
 import { listArchiveRequests } from "@/lib/services/documents";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, fmt } from "@/components/ui";
+import { ActionButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Approvals" };
 

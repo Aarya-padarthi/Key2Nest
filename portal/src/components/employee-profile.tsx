@@ -7,7 +7,8 @@ import { employeeHistory, getEmployee, getPersonnel } from "@/lib/services/emplo
 import { listResource } from "@/lib/resources";
 import { listDocuments } from "@/lib/services/documents";
 import { employeeFields } from "@/lib/forms";
-import { ActionButton, Badge, DataTable, FormButton, fmt } from "@/components/ui";
+import { ActionButton, Badge, DataTable, FormButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 /** Loads everything the viewer is allowed to see about one employee. Restricted parts come back empty. */
 export async function loadProfile(db: Db, user: SessionUser, id: string) {

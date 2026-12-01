@@ -3,7 +3,8 @@ import { pageCtx } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listArticles, listFeedback } from "@/lib/services/wiki";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, DataTable, fmt } from "@/components/ui";
+import { ActionButton, DataTable } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Manage wiki" };
 

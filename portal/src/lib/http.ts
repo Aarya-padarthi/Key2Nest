@@ -135,7 +135,7 @@ export function api<B = undefined, P = Record<string, string>>(opts: Opts<B>, fn
 /** Common request fragments. */
 export const zId = z.uuid();
 export const zVersion = z.number().int().positive();
-export const zDate = z.union([z.iso.date(), z.literal(""), z.null()]).transform((v) => v || null);
+export const zDate = z.union([z.iso.date(), z.literal(""), z.null()]).optional().transform((v) => v || null);
 export const zText = (max = 200) => z.string().trim().min(1, "Required").max(max);
 export const zOptText = (max = 2000) => z.union([z.string().trim().max(max), z.null()]).optional().transform((v) => v || null);
 export const zOptId = z.union([z.uuid(), z.literal(""), z.null()]).optional().transform((v) => v || null);

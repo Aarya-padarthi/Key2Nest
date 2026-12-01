@@ -38,38 +38,16 @@ export async function startWorkflow(db: Db, user: SessionUser, employeeId: strin
   return inst.id;
 }
 
-/** Unblocks stages whose dependencies are met, creates their tasks and closes the instance when all stages are done. */
+/**
+ * Unblocks stages whose dependencies are met, creates their tasks and closes the instance when
+ * every stage is done. Runs as a database function so the outcome is identical whoever
+ * completes a stage (a stage owner need not hold onboarding-wide permissions).
+ */
 export async function advance(db: Db, user: SessionUser, instanceId: string) {
-  const stages = await q<Stage & { employee_code: string; emp_name: string; kind: string }>(
-    db,
-    `select s.*, e.employee_code, e.first_name || ' ' || e.last_name as emp_name, i.kind
-     from onboarding_stages s join employees e on e.id = s.employee_id join onboarding_instances i on i.id = s.instance_id
-     where s.instance_id = $1 order by s.sort`, [instanceId]);
-  const done = new Set(stages.filter((s) => ["completed", "skipped"].includes(s.status)).map((s) => s.stage_key));
-  for (const s of stages) {
-    if (s.status !== "blocked" || !s.depends_on.every((d) => done.has(d))) continue;
-    await db.query("update onboarding_stages set status = 'ready', version = version + 1, updated_at = now() where id = $1", [s.id]);
-    await db.query(
-      `insert into tasks (title, description, assignee_role, module, source_type, source_id, related_employee_id, due_date, created_by, priority)
-       values ($1,$2,$3,'onboarding','onboarding_stage',$4,$5,$6,$7,'normal')
-       on conflict (source_type, source_id) where source_type is not null do nothing`,
-      [`${s.kind === "offboarding" ? "Offboarding" : "Onboarding"}: ${s.name} — ${s.emp_name} (${s.employee_code})`,
-        `Generated automatically from the ${s.kind} workflow.`, s.owner_role, s.id, s.employee_id, s.due_date, user.id]);
-    await db.query(
-      `insert into notifications (user_id, title, body, href)
-       select u.id, $1, $2, $3 from user_directory u where u.role = $4`,
-      [`New ${s.kind} task: ${s.name}`, `${s.emp_name} (${s.employee_code})`, `/onboarding/${s.employee_id}`, s.owner_role]);
-  }
-  if (stages.length && stages.every((s) => done.has(s.stage_key))) {
-    const closed = await one<{ employee_id: string; kind: string }>(
-      db, "update onboarding_instances set status = 'completed', completed_at = now() where id = $1 and status = 'in_progress' returning employee_id, kind", [instanceId]);
-    if (closed) {
-      await audit(db, user, "workflow.complete", "employee", closed.employee_id, `Completed ${closed.kind} workflow`);
-      if (closed.kind === "offboarding") {
-        // Runs through a definer function so the owner of the last stage can close the record.
-        await db.query("select finish_offboarding($1)", [closed.employee_id]);
-      }
-    }
+  const r = await one<{ closed: string | null }>(db, "select workflow_advance($1) as closed", [instanceId]);
+  if (r?.closed) {
+    const inst = await one<{ employee_id: string }>(db, "select employee_id from onboarding_instances where id = $1", [instanceId]);
+    await audit(db, user, "workflow.complete", "employee", inst?.employee_id ?? null, `Completed ${r.closed} workflow`);
   }
 }
 

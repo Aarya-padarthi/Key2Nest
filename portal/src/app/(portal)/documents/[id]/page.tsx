@@ -5,7 +5,8 @@ import { can } from "@/lib/permissions";
 import { AppError } from "@/lib/errors";
 import { getDocument } from "@/lib/services/documents";
 import { PageHead, Denied } from "@/components/page";
-import { ActionButton, FormButton, fmt } from "@/components/ui";
+import { ActionButton, FormButton } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "Document" };
 const HREF: Record<string, string> = { employee: "/employees/" };

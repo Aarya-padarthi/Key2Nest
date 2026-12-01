@@ -4,7 +4,7 @@ import { can } from "@/lib/permissions";
 import { listArticles } from "@/lib/services/wiki";
 import { setting } from "@/lib/services/settings";
 import { PageHead, Denied } from "@/components/page";
-import { fmt } from "@/components/ui";
+import { fmt } from "@/lib/format";
 
 export const metadata = { title: "K2N Wiki" };
 

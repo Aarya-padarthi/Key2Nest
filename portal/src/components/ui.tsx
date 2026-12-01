@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { fmt } from "@/lib/format";
 
 /* ───────── API client ───────── */
 export class ApiError extends Error {
@@ -29,6 +30,8 @@ export async function apiFetch<T = unknown>(url: string, opts: { method?: string
   }
   const json = (await res.json().catch(() => null)) as { data?: T; error?: { code: string; message: string; fields?: Record<string, string> } } | null;
   if (res.status === 401) {
+    // A full reload is intended here: it discards all in-memory state from the ended session.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/login?error=session_expired");
     throw new ApiError(401, "unauthenticated", "Your session has ended. Please sign in again.");
   }
@@ -361,15 +364,6 @@ export function Badge({ value }: { value: unknown }) {
   return <span className={`badge ${TONES[s] ?? ""}`}>{s.replace(/_/g, " ")}</span>;
 }
 
-export function fmt(type: Column["type"], v: unknown): string {
-  if (v == null || v === "") return "—";
-  if (type === "date") return new Date(String(v).slice(0, 10) + "T00:00:00").toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
-  if (type === "datetime") return new Date(v as string).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-  if (type === "money") return (Number(v) / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
-  if (type === "bool") return v ? "Yes" : "No";
-  if (type === "list") return Array.isArray(v) ? v.join(", ") || "—" : String(v);
-  return String(v);
-}
 const fill = (tpl: string, row: Row) => tpl.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(String(row[k] ?? "")));
 
 export function DataTable({

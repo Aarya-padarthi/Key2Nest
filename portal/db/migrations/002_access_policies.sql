@@ -350,3 +350,41 @@ create or replace function active_session_count() returns int
 language sql stable security definer set search_path = public as $$
   select count(*)::int from sessions where app_can('admin','view') and revoked_at is null and expires_at > now()
 $$;
+
+-- Workflow progression: derived state, so it runs with definer rights after checking that the
+-- caller is entitled to act on this workflow.
+create or replace function workflow_advance(p_instance uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare s record; v_kind text; v_emp uuid; v_code text; v_name text; v_closed text := null;
+begin
+  if not (app_can('onboarding','edit') or app_can('employees','create') or app_can('employees','archive')
+          or exists (select 1 from onboarding_stages where instance_id = p_instance and owner_role = app_role())) then
+    raise exception 'not permitted' using errcode = '42501';
+  end if;
+  select i.kind, e.id, e.employee_code, e.first_name || ' ' || e.last_name into v_kind, v_emp, v_code, v_name
+  from onboarding_instances i join employees e on e.id = i.employee_id where i.id = p_instance for update of i;
+  for s in
+    select st.* from onboarding_stages st where st.instance_id = p_instance and st.status = 'blocked'
+      and not exists (select 1 from unnest(st.depends_on) d
+                      where not exists (select 1 from onboarding_stages x where x.instance_id = p_instance and x.stage_key = d and x.status in ('completed','skipped')))
+    order by st.sort
+  loop
+    update onboarding_stages set status = 'ready', version = version + 1, updated_at = now() where id = s.id;
+    insert into tasks (title, description, assignee_role, module, source_type, source_id, related_employee_id, due_date, created_by)
+    values (initcap(v_kind) || ': ' || s.name || ' — ' || v_name || ' (' || v_code || ')', 'Generated automatically from the ' || v_kind || ' workflow.',
+            s.owner_role, 'onboarding', 'onboarding_stage', s.id, v_emp, s.due_date, app_uid())
+    on conflict (source_type, source_id) where source_type is not null do nothing;
+    insert into notifications (user_id, title, body, href)
+    select u.id, 'New ' || v_kind || ' task: ' || s.name, v_name || ' (' || v_code || ')', '/onboarding/' || v_emp
+    from portal_users u where u.role = s.owner_role and u.status = 'active';
+  end loop;
+  if exists (select 1 from onboarding_stages where instance_id = p_instance)
+     and not exists (select 1 from onboarding_stages where instance_id = p_instance and status not in ('completed','skipped')) then
+    update onboarding_instances set status = 'completed', completed_at = now() where id = p_instance and status = 'in_progress';
+    if found then
+      v_closed := v_kind;
+      if v_kind = 'offboarding' then perform finish_offboarding(v_emp); end if;
+    end if;
+  end if;
+  return v_closed;
+end $$;

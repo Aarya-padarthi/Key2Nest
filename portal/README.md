@@ -1,0 +1,200 @@
+# Key2Nest Internal Operations Portal
+
+Internal portal for authorised Key2Nest Home Loans personnel. **Status: development-ready.**
+Not UAT-ready and not production-ready (see §7–§9). All data in this repository is synthetic.
+
+Labels used below: **CONFIRMED** (evidence exists) · **ASSUMPTION** (needs validation) ·
+**NOT VERIFIED** (no test evidence) · **BLOCKED** (needs an external dependency or approval).
+
+## 1. Run it locally
+
+Requirements: Node.js 22+, PostgreSQL 16 (local).
+
+```bash
+cd portal
+npm install
+cp .env.example .env.local      # then set the two database passwords
+createdb k2n_portal             # and: createdb k2n_portal_test (for the test suite)
+npm run db:reset                # applies migrations, loads the synthetic dataset
+npm run dev                     # http://localhost:3000
+```
+
+Sign in on the login page with a synthetic account (development sign-in, no password):
+`synthetic.<role>@key2nesthomeloans.com`, where `<role>` is one of
+`founder, superadmin, itadmin, opsadmin, hradmin, complianceadmin, financeadmin, mlo, mlo2,
+processor, employee, readonly`. `synthetic.suspended@…` and `synthetic.pending@…` exist to
+demonstrate refusal.
+
+| Command | Purpose |
+|---|---|
+| `npm test` | Production build, then 94 API/database tests against the built app on a throw-away database |
+| `npm run test:e2e` | Browser checks against a running `npm run dev` (needs Playwright on the machine) |
+| `npm run typecheck` / `npm run lint` / `npm run build` | Static checks and production build |
+| `npm run db:migrate` | Apply new migrations only · `npm run db:reset` rebuilds a **local** database (refuses non-local hosts) |
+
+## 2. Architecture (material decisions)
+
+- **One Next.js (App Router, TypeScript) application, one PostgreSQL database.** No microservices,
+  no background workers. Dependencies: `next`, `react`, `pg`, `zod`, `jose`.
+- **Authorization is enforced twice.** Server handlers check the permission matrix; PostgreSQL
+  row-level security re-checks every query. The app connects as `k2n_app`, a role that owns no
+  tables, cannot delete business records and cannot modify the audit log. Each request runs in one
+  transaction bound to the signed-in user (`db/migrations/002_access_policies.sql`).
+- **Permissions live in the database** (`role_permissions`), default-deny, editable only by a
+  super administrator, never for their own role.
+- **Stable identifiers.** UUID primary keys; permanent business codes from sequences
+  (`K2N-E-0001`, `K2N-LD-000001`, `K2N-LN-000001`). Email, name and list position are never keys.
+- **Single entry.** Creating an employee runs one transaction that issues the Employee ID and
+  creates the personnel placeholder, document folder reference, onboarding workflow, first tasks and
+  training records. Workflow tasks and stages are the same record seen two ways.
+- **Optimistic concurrency** on every editable record (`version`); stale writes get HTTP 409.
+- **Archive, not delete.** The application role has no DELETE right on business tables.
+- **Documents**: metadata and stable references in the database; bytes behind a storage adapter.
+  Development uses a local synthetic repository (`.data/documents`). The Google Drive adapter is an
+  interface that fails loudly — it is not connected.
+- **Authoritative sources**: employee record → name/work email of the portal account, directory,
+  onboarding, licensing, tasks. ARIVE remains authoritative for loan and borrower data (the portal
+  stores assignments, milestones and an ARIVE reference only). Google Sheets is not used as a store.
+
+## 3. Authentication
+
+- Google Workspace sign-in via OpenID Connect authorization-code flow with state, nonce and PKCE
+  (`src/app/api/auth/google/*`). The ID token's signature, issuer, audience and expiry are verified
+  with `jose`; then `email_verified`, the `hd` hosted-domain claim **and** the email domain must
+  match `K2N_ALLOWED_HD`. A personal Gmail account has no `hd` and is refused.
+- A valid company identity is not enough: an **approved, active portal user** must exist. On first
+  sign-in the account is bound to Google's stable `sub`; afterwards only that subject matches.
+- Sessions: random 256-bit token, stored hashed; HttpOnly, SameSite=Lax cookie (Secure in
+  production); 30-minute idle and 8-hour absolute expiry (configurable); status and permissions are
+  re-read from the database on every request; deactivation revokes sessions immediately.
+- CSRF: same-origin check plus a per-session token on every state-changing request.
+- Development sign-in exists only when `NODE_ENV !== "production"` and `K2N_DEV_AUTH=1`; the
+  production build answers 404 on that route regardless of environment variables (tested).
+
+To enable Google sign-in (BLOCKED — needs a Workspace administrator): create an **Internal** OAuth
+client, add redirect URI `<K2N_BASE_URL>/api/auth/google/callback`, set `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, `K2N_BASE_URL`.
+
+## 4. Role and permission matrix (ASSUMPTION — default, to be validated by management)
+
+`v` view · `va` view all records (tasks, mortgage) · `c` create · `e` edit · `ap` approve ·
+`x` export · `ar` archive · `m` manage. Blank = denied. Live matrix: **Users & Roles → Role &
+permission matrix**.
+
+| Module | Founder | Super admin | IT | Ops | HR | Compliance | Finance | MLO | Processor | Employee | Read-only |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Employee directory | v x | v c e ar x | v | v c e x | v c e ar x | v | v | v | v | v | v |
+| Confidential personnel | v | | | | v e | | | | | | |
+| Onboarding | v | v e m | | v e | v e m | v | | | | | |
+| K2N Wiki | v c e ap | v c e ap ar | v c e | v c e | v c e | v c e ap | v | v | v | v | v |
+| Documents | v c e ar | v c e ar m | v | v c e | v c e | v c e ar | v c e | v | v | v | v |
+| Announcements | v c e ap | v c e ap ar | v c | v c e | v c e | v c | v | v | v | v | v |
+| Tasks | v va c e | v va c e ar | v c e | v va c e | v va c e | v c e | v c e | v c e | v c e | v c e | v |
+| Compliance & licensing | v x | v | | v | v | v c e ar x m | | own | own | own | own |
+| Mortgage operations | v va | | | v va c e ar | | v va | v va | v c e (own) | v e (assigned) | | |
+| Finance & accounting | v ap x | | | | | | v c e ar x | | | | |
+| Administration | v | v e m | v e m | | | | | | | | |
+| Audit log | v | v x | v | | | v | | | | | |
+| Cybersecurity | v | v c e ar | v c e ar | | | | | | | | |
+
+Notes: super administrators deliberately have **no** finance, personnel or loan access by default.
+Everyone sees their own personnel record, licences, training and onboarding. A document is visible
+only with `documents.view` **and** `view` on the module that owns its folder (e.g. `03_Finance…` →
+finance). Stage owners can act on their own workflow stages. Content cannot be approved by the
+person who submitted it (`approvals.require_second_person`).
+
+The in-app matrix is authoritative if this table and the database ever differ.
+
+## 5. Modules
+
+| Module | State |
+|---|---|
+| Dashboards (management / admin / employee) | Functional; every figure is a live query under the viewer's permissions |
+| Employees, profiles, offboarding | Functional |
+| Onboarding workflows + configuration | Functional engine; **stage content is placeholder — the Key2Nest onboarding SOP was not available to this build** |
+| K2N Wiki (drafts, approval, versions, feedback, search) | Functional; no AI assistant (interface stub only) |
+| Document centre (frozen hierarchy, upload, versions, preview, links, archive requests) | Functional on the synthetic repository; Google Drive **not connected** |
+| Announcements (approval, scheduling, acknowledgments) | Functional; notifications go to a local test outbox, nothing is sent |
+| Tasks & approvals | Functional |
+| Compliance & licensing | Functional record-keeping; no regulatory deadline is assumed |
+| Mortgage operations | Foundation: leads, loans, lenders, lead→loan conversion, counts. No ARIVE connection, no processing rules |
+| Finance & accounting | Restricted framework; amounts entered manually. **Calculations pending approved business logic** |
+| Administration & cybersecurity | Users, roles, matrix, settings, integration register, audit log, outbox, health, devices, exceptions, backup records (manual records, not live telemetry) |
+
+## 6. Verification evidence (CONFIRMED on 2026-12-01 in the build environment)
+
+`npm test` → 94/94 passing against the production build; `npm run test:e2e` → all checks passing;
+`tsc --noEmit`, `eslint .` and `next build` clean.
+
+| # | Acceptance criterion | Result | Evidence |
+|---|---|---|---|
+| 1 | Unauthenticated access blocked (pages + APIs) | PASS | `access.test.ts` AC1 |
+| 2 | External/personal identities rejected | PASS (validation logic, locally signed tokens) · live Google **NOT VERIFIED** | `identity.test.ts` |
+| 3 | Unapproved company identities rejected | PASS (same caveat) | `identity.test.ts`, `access.test.ts` AC3 |
+| 4 | Deactivated users cut off | PASS | `access.test.ts` AC3/AC4 |
+| 5 | No self-service role/privilege change | PASS (handler + database trigger) | `access.test.ts` AC5 |
+| 6 | Direct URL/API access authorised | PASS | `access.test.ts` AC6 |
+| 7 | Employees can't read others' confidential records | PASS | `access.test.ts` AC7 |
+| 8 | Ops admins denied finance without permission | PASS | `access.test.ts` AC8 |
+| 9 | Persistence across refresh and restart | PASS (second server process; browser reload) | `workflow.test.ts`, e2e |
+| 10 | Updates propagate to dependent views | PASS | `workflow.test.ts` 9–10 |
+| 11 | Onboarding stays linked to the right employee | PASS | `workflow.test.ts` AC11 |
+| 12 | Duplicate prevention | PASS | `workflow.test.ts` AC12 |
+| 13 | Wiki drafts hidden from employees | PASS | `content.test.ts` AC13 |
+| 14 | Search respects permissions | PASS | `content.test.ts` AC14 |
+| 15 | Synthetic upload and retrieval | PASS | `content.test.ts` AC15 |
+| 16 | Unauthorised document access denied | PASS | `content.test.ts` AC16 |
+| 17 | No false success on failure | PASS | `content.test.ts` AC17, `workflow.test.ts` |
+| 18 | Concurrent updates handled | PASS | `workflow.test.ts` AC18 |
+| 19 | Audit history | PASS (append-only at database level) | `workflow.test.ts` |
+| 20 | No synthetic auth bypass in production build | PASS | `build.test.ts` AC20 |
+| 21 | No credentials in source or client payloads | PASS (pattern scan of source and browser bundles) | `build.test.ts` AC21 |
+| 22 | Automated tests pass | PASS | 94/94 |
+| 23 | Type check, lint, production build | PASS | |
+| 24 | Desktop and mobile usable | PASS (1440px and iPhone 13 emulation, Chromium only) | e2e |
+| 25 | All navigation and action controls work | PARTIAL — every nav link, tab and first detail page for all 11 roles, plus the main create/edit/approve/upload flows, were exercised in a browser; not every button on every page was clicked | e2e |
+
+## 7. Simulated or not verified
+
+- Live Google Workspace sign-in (no OAuth client exists) — **NOT VERIFIED / BLOCKED**.
+- Google Drive, Google Sheets, ARIVE, email/chat delivery, Workspace security, Apple MDM, Intune,
+  Bitdefender — interfaces or register entries only. **None is connected.**
+- Onboarding stages, training applicability, departments, loan milestones, the permission matrix
+  and the display time zone (US Central) are placeholders/assumptions.
+- Tested in Chromium only; no load, penetration or accessibility audit was performed.
+
+## 8. Security limitations
+
+- The portal does not enforce or verify Workspace MFA or device compliance.
+- Hosted on the internet it is protected by authentication, not by network isolation.
+- Row-level security trusts the application to set the acting user; it defends against handler
+  mistakes, not against a compromised application server.
+- CSP allows inline scripts/styles (framework requirement without nonces).
+- Rate limiting is per user/IP in the database — adequate for an internal tool, not a DDoS control.
+- File uploads are type/size checked but **not malware scanned**.
+- No encryption-at-rest configuration, backup schedule or log retention is set up; these belong to
+  the hosting environment. Record retention periods are not configured.
+- This software has not been assessed against GLBA, the FTC Safeguards Rule, NMLS or state
+  requirements, and no compliance is claimed.
+
+## 9. Production-readiness checklist (all open)
+
+- [ ] Management validates the permission matrix, departments, onboarding SOP stages, training rules, milestones
+- [ ] Internal Google OAuth client created; live sign-in tested incl. refusal cases
+- [ ] Hosting, managed PostgreSQL, secrets management and backups/restore test approved and provisioned
+- [ ] Google Drive adapter implemented with per-user delegated access, after backup recovery and migration permissions are verified
+- [ ] Notification adapter approved (sender, distribution lists)
+- [ ] Finance calculation logic validated before any calculation is added
+- [ ] Independent security review / penetration test; malware scanning for uploads
+- [ ] Retention, incident-response and access-review procedures agreed
+- [ ] UAT with real users on synthetic data, then a controlled data-migration plan
+
+## 10. Open business decisions
+
+1. Confirm or correct the role/permission matrix (notably: should founders see confidential personnel records; should MLOs see all `02_Mortgage_Operations` documents).
+2. Provide the MLO onboarding SOP so placeholder stages can be replaced.
+3. Which roles require BSA/AML and other training; licence renewal rules per state.
+4. Whether one person may hold more than one role (currently one role per account).
+5. Per-employee subfolders under `Personnel_Records/<Employee ID>` — acceptable within the frozen structure?
+6. What employment status change, if any, onboarding completion should trigger (currently none).
+7. Hosting model and whether network-level restriction is required in addition to sign-in.
