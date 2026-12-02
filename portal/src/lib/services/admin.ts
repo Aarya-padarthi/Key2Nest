@@ -1,103 +1,10 @@
 import "server-only";
 import { z } from "zod";
 import { q, one, type Db } from "../db";
-import { audit, diff } from "../audit";
+import { audit } from "../audit";
 import { conflict, forbidden, invalid, notFound, stale } from "../errors";
-import { ACTIONS, MODULES, can, type SessionUser } from "../permissions";
-import { zOptId, zText } from "../http";
-
-export type PortalUser = {
-  id: string; employee_id: string | null; employee_code: string | null; email: string; display_name: string; role: string;
-  role_name: string; status: string; last_login_at: string | null; version: number; identity_bound: boolean;
-};
-
-export async function listUsers(db: Db) {
-  return q<PortalUser>(db,
-    `select u.id, u.employee_id, e.employee_code, u.email, u.display_name, u.role, r.name as role_name, u.status, u.last_login_at, u.version,
-       (u.google_sub is not null) as identity_bound
-     from portal_users u join roles r on r.key = u.role left join employees e on e.id = u.employee_id order by u.display_name`);
-}
-
-export const userCreateInput = z.object({
-  employee_id: zOptId,
-  email: z.union([z.email(), z.literal("")]).optional(),
-  display_name: z.string().trim().max(120).optional(),
-  role: zText(40),
-  status: z.enum(["pending", "active"]).default("active"),
-});
-
-/** Creates the approved portal account. When linked to an employee, name and email come from the employee record. */
-export async function createUser(db: Db, user: SessionUser, raw: unknown) {
-  if (!can(user, "admin.manage")) throw forbidden();
-  const i = userCreateInput.parse(raw);
-  let email = i.email?.toLowerCase() ?? "";
-  let name = i.display_name ?? "";
-  if (i.employee_id) {
-    const e = await one<{ work_email: string; n: string; employment_status: string }>(db, "select work_email, first_name || ' ' || last_name as n, employment_status from employees where id = $1 and archived_at is null", [i.employee_id]);
-    if (!e) throw invalid("Employee not found.", { employee_id: "Choose an existing employee." });
-    if (e.employment_status === "inactive") throw conflict("Inactive employees cannot be given portal access.");
-    email = e.work_email.toLowerCase();
-    name = e.n;
-  }
-  if (!email || !name) throw invalid("Choose an employee, or provide an email and name.", { email: "Required when no employee is selected." });
-  const domain = (process.env.K2N_ALLOWED_HD || "key2nesthomeloans.com").toLowerCase();
-  if (!email.endsWith("@" + domain)) throw invalid(`Portal accounts must use a @${domain} address.`, { email: "Company email required." });
-  const row = await one<{ id: string }>(db,
-    "insert into portal_users (employee_id, email, display_name, role, status, created_by) values ($1,$2,$3,$4,$5,$6) returning id",
-    [i.employee_id, email, name, i.role, i.status, user.id]);
-  if (!row) throw forbidden();
-  await audit(db, user, "create", "portal_user", row.id, `Created portal user ${email} with role ${i.role} (${i.status})`);
-  return row;
-}
-
-const userUpdateInput = z.object({
-  version: z.number().int().positive(),
-  role: z.string().trim().max(40).optional(),
-  status: z.enum(["pending", "active", "suspended", "deactivated"]).optional(),
-});
-
-export async function updateUser(db: Db, user: SessionUser, id: string, raw: unknown) {
-  const i = userUpdateInput.parse(raw);
-  // Role changes need admin.manage; activation state changes need admin.edit.
-  if (i.role !== undefined && !can(user, "admin.manage")) throw forbidden();
-  if (!can(user, "admin.edit") && !can(user, "admin.manage")) throw forbidden();
-  if (id === user.id) throw forbidden("You cannot change your own role or account status.");
-  const before = await one<{ id: string; email: string; role: string; status: string; version: number }>(db, "select id, email, role, status, version from portal_users where id = $1", [id]);
-  if (!before) throw notFound("User");
-  if (before.version !== i.version) throw stale();
-  if ((i.role === "super_admin" || before.role === "super_admin") && user.role !== "super_admin") throw forbidden("Only a super administrator can change super administrator accounts.");
-  if (before.role === "super_admin" && (i.role ?? "super_admin") !== "super_admin" || (before.role === "super_admin" && i.status && i.status !== "active")) {
-    const others = await one<{ n: number }>(db, "select count(*)::int as n from portal_users where role = 'super_admin' and status = 'active' and id <> $1", [id]);
-    if (!others?.n) throw conflict("At least one active super administrator must remain.");
-  }
-  const after = await one<{ role: string; status: string }>(db,
-    `update portal_users set role = coalesce($3, role), status = coalesce($4, status), version = version + 1, updated_at = now()
-     where id = $1 and version = $2 returning role, status`, [id, i.version, i.role ?? null, i.status ?? null]);
-  if (!after) throw stale();
-  const changes = diff(before, after, ["role", "status"]);
-  if (changes) await audit(db, user, "update", "portal_user", id, `Updated portal user ${before.email}${after.status !== before.status ? ` → ${after.status} (sessions ${after.status === "active" ? "unaffected" : "revoked"})` : ""}`, changes);
-  return after;
-}
-
-export async function permissionMatrix(db: Db) {
-  const roles = await q<{ key: string; name: string; description: string }>(db, "select key, name, description from roles order by sort");
-  const perms = await q<{ role: string; module: string; action: string }>(db, "select role, module, action from role_permissions");
-  return { roles, perms: perms.map((p) => `${p.role}:${p.module}.${p.action}`) };
-}
-
-const permInput = z.object({ role: zText(40), module: z.enum(MODULES), action: z.enum(ACTIONS), granted: z.boolean() });
-
-export async function setPermission(db: Db, user: SessionUser, raw: unknown) {
-  if (!can(user, "admin.manage") || user.role !== "super_admin") throw forbidden("Only a super administrator can change the permission matrix.");
-  const i = permInput.parse(raw);
-  if (i.role === user.role) throw forbidden("You cannot change the permissions of your own role.");
-  if (i.granted) {
-    await db.query("insert into role_permissions (role, module, action) values ($1,$2,$3) on conflict do nothing", [i.role, i.module, i.action]);
-  } else {
-    await db.query("delete from role_permissions where role = $1 and module = $2 and action = $3", [i.role, i.module, i.action]);
-  }
-  await audit(db, user, i.granted ? "permission.grant" : "permission.revoke", "role", i.role, `${i.granted ? "Granted" : "Revoked"} ${i.module}.${i.action} ${i.granted ? "to" : "from"} role ${i.role}`);
-}
+import { can, type SessionUser } from "../permissions";
+import { zText } from "../http";
 
 const SETTING_SHAPES: Record<string, z.ZodType> = {
   "session.idle_minutes": z.number().int().min(5).max(240),

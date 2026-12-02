@@ -4,25 +4,23 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, useToast, type ApiError } from "@/components/ui";
 
-/** Role × module/action matrix. Each change is saved (and audited) immediately; a failed save reverts the box. */
-export function Matrix({ roles, perms, modules, actions, editable, ownRole }: {
-  roles: { key: string; name: string; description: string }[]; perms: string[]; modules: { key: string; label: string }[]; actions: string[]; editable: boolean; ownRole: string;
+/** Module × action permissions of one security profile. Each change is saved and audited immediately; a refused change reverts. */
+export function Matrix({ profileKey, profileName, perms, fullAccess, modules, actions, editable, grantable, protectedPerms }: {
+  profileKey: string; profileName: string; perms: string[]; fullAccess: boolean; modules: { key: string; label: string }[]; actions: string[];
+  editable: boolean; grantable: string[]; protectedPerms: string[];
 }) {
   const router = useRouter();
   const toast = useToast();
-  const [role, setRole] = useState(roles[0]?.key ?? "");
   const [granted, setGranted] = useState(() => new Set(perms));
   const [busy, setBusy] = useState("");
-  const current = roles.find((r) => r.key === role);
-  const locked = !editable || role === ownRole;
 
   async function toggle(module: string, action: string, on: boolean) {
-    const key = `${role}:${module}.${action}`;
+    const key = `${module}.${action}`;
     setBusy(key);
     try {
-      await apiFetch("/api/admin/permissions", { method: "POST", body: { role, module, action, granted: on } });
+      await apiFetch(`/api/access/profiles/${profileKey}/permissions`, { method: "POST", body: { module, action, granted: on } });
       setGranted((s) => { const n = new Set(s); if (on) n.add(key); else n.delete(key); return n; });
-      toast(`${on ? "Granted" : "Revoked"} ${module}.${action} for ${current?.name}.`);
+      toast(`${on ? "Granted" : "Revoked"} ${key} for ${profileName}.`);
       router.refresh();
     } catch (e) {
       toast((e as ApiError).message, "err");
@@ -32,32 +30,28 @@ export function Matrix({ roles, perms, modules, actions, editable, ownRole }: {
   }
 
   return (
-    <div className="stack">
-      <div className="notice warn"><b>Assumption — requires validation.</b> This default matrix was drafted for development and must be reviewed by Key2Nest management before production use. Access not ticked here is denied.</div>
-      <div className="row">
-        <label className="field" style={{ maxWidth: 340 }}><span>Role</span>
-          <select value={role} onChange={(e) => setRole(e.target.value)}>{roles.map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</select>
-        </label>
-        <span className="muted small" style={{ flex: 1 }}>{current?.description}</span>
-      </div>
-      {!editable ? <div className="notice info">Read-only: only a super administrator can change permissions.</div> : role === ownRole ? <div className="notice info">You cannot change the permissions of your own role.</div> : null}
+    <section className="stack" style={{ gap: 10 }}>
+      <h3>Module and action permissions</h3>
+      {fullAccess && <div className="notice info">Full access: this profile holds every permission and is not limited by module or record rules. It remains subject to sign-in, session, validation and audit controls.</div>}
       <div className="card flush"><div className="table-wrap">
         <table className="matrix">
           <thead><tr><th>Module</th>{actions.map((a) => <th key={a}>{a.replace("_", " ")}</th>)}</tr></thead>
           <tbody>
             {modules.map((m) => (
               <tr key={m.key}>
-                <td>{m.label}</td>
+                <td>{m.label}{protectedPerms.includes(`${m.key}.view`) && <span className="badge" style={{ marginLeft: 6 }}>protected</span>}</td>
                 {actions.map((a) => {
-                  const key = `${role}:${m.key}.${a}`;
-                  return <td key={a}><input type="checkbox" aria-label={`${m.label}: ${a} for ${current?.name}`} checked={granted.has(key)} disabled={locked || busy === key} onChange={(e) => toggle(m.key, a, e.target.checked)} /></td>;
+                  const key = `${m.key}.${a}`;
+                  const on = fullAccess || granted.has(key);
+                  return <td key={a}><input type="checkbox" aria-label={`${m.label}: ${a} for ${profileName}`} checked={on}
+                    disabled={!editable || busy === key || (!on && !grantable.includes(key))} onChange={(e) => toggle(m.key, a, e.target.checked)} /></td>;
                 })}
               </tr>
             ))}
           </tbody>
         </table>
       </div></div>
-      <p className="small muted">“View all” applies to tasks and mortgage records: without it, people see only records assigned to them. Folder access in the document centre additionally requires “view” on the module that owns the folder.</p>
-    </div>
+      <p className="small muted">Unticked means denied. “View all” (tasks, mortgage, wiki) widens from own/assigned/general records to all records in scope. Protected modules can only be granted by a Super Admin. Document folders also require access to the module that owns the folder.</p>
+    </section>
   );
 }

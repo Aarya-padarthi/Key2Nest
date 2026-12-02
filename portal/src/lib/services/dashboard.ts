@@ -13,8 +13,8 @@ const n = async (db: Db, sql: string, params: unknown[] = []) => (await one<{ n:
 export async function dashboard(db: Db, user: SessionUser) {
   const sections: { title: string; metrics: Metric[] }[] = [];
   const windowDays = (await one<{ v: number }>(db, "select (value #>> '{}')::int as v from settings where key = 'compliance.deadline_window_days'"))?.v ?? 60;
-  const management = user.role === "founder" || user.role === "super_admin";
-  const adminView = can(user, "employees.edit") || can(user, "onboarding.edit") || can(user, "admin.view") || can(user, "compliance.edit") || can(user, "finance.view");
+  const management = user.dashboard === "management";
+  const adminView = user.dashboard !== "personal";
 
   if (management || can(user, "employees.edit")) {
     sections.push({ title: "People", metrics: [

@@ -11,6 +11,7 @@ export function buildNav(u: SessionUser): { nav: NavGroup[]; quick: { href: stri
       ...(can(u, "announcements.view") ? [{ href: "/announcements", label: "Announcements", icon: "megaphone" }] : []),
       ...(can(u, "wiki.view") ? [{ href: "/wiki", label: "K2N Wiki", icon: "book" }] : []),
       ...(can(u, "documents.view") ? [{ href: "/documents", label: "Documents", icon: "folder" }] : []),
+      ...(can(u, "wiki.view") ? [{ href: "/help", label: "Help & Support", icon: "book" }] : []),
     ] },
     { title: "People", items: [
       ...(can(u, "employees.view") ? [{ href: "/employees", label: "Employees", icon: "people" }] : []),
@@ -22,7 +23,7 @@ export function buildNav(u: SessionUser): { nav: NavGroup[]; quick: { href: stri
       ...(can(u, "finance.view") ? [{ href: "/finance", label: "Finance & Accounting", icon: "coins" }] : []),
     ] },
     { title: "Administration", items: [
-      ...(can(u, "admin.view") ? [{ href: "/admin", label: "Users & Roles", icon: "lock" }] : []),
+      ...(can(u, "access.view") ? [{ href: "/admin", label: "Users & Security Profiles", icon: "lock" }] : []),
       ...(can(u, "onboarding.manage") ? [{ href: "/admin/workflows", label: "Workflow Configuration", icon: "flow" }] : []),
       ...(can(u, "security.view") ? [{ href: "/admin/security", label: "Cybersecurity", icon: "shield" }] : []),
       ...(can(u, "admin.view") ? [{ href: "/admin/system", label: "System & Integrations", icon: "plug" }] : []),

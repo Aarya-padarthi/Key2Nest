@@ -46,12 +46,12 @@ describe("AC21 — no credentials or confidential data in source or client paylo
     }
   });
   it("uses an HttpOnly session and never returns identity internals to the browser", async () => {
-    const c = await login("employee");
+    const c = await login("mlo2");
     const me = (await c.get("/api/auth/session")).data;
-    expect(Object.keys(me).sort()).toEqual(["csrf", "email", "employeeId", "id", "name", "perms", "role"]);
+    expect(Object.keys(me).sort()).toEqual(["csrf", "email", "employeeId", "id", "name", "perms", "role", "roleName"]);
     const page = await (await c.raw("/")).text();
     for (const leak of ["google_sub", "token_hash", c.token, "example.invalid"]) expect(page).not.toContain(leak);
-    const users = JSON.stringify((await (await login("itadmin")).get("/api/admin/users")).data);
+    const users = JSON.stringify((await (await login("opsadmin")).get("/api/access/users")).data);
     expect(users).not.toContain("google_sub");
   });
   it("sends security headers and never caches API responses", async () => {

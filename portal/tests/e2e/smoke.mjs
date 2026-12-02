@@ -12,7 +12,8 @@ mkdirSync(SHOTS, { recursive: true });
 const problems = [];
 const note = (m) => { problems.push(m); console.log("  ✗ " + m); };
 const ok = (m) => console.log("  ✓ " + m);
-const ROLES = ["founder", "superadmin", "itadmin", "opsadmin", "hradmin", "complianceadmin", "financeadmin", "mlo", "processor", "employee", "readonly"];
+// One account per approved security profile, plus a second Admin and a second Loan Officer.
+const ROLES = ["superadmin", "founder", "opsadmin", "hradmin", "mlo", "mlo2"];
 
 const browser = await chromium.launch();
 
@@ -53,10 +54,13 @@ async function check(page, role, path) {
   await page.fill("#dev-email", "synthetic.suspended@key2nesthomeloans.com");
   await page.click("text=Sign in as synthetic user");
   await page.waitForSelector("text=Access denied");
-  await page.fill("#dev-email", "someone@gmail.com");
-  await page.click("text=Sign in as synthetic user");
-  await page.waitForSelector("text=Access denied");
-  ok("login screen: redirect, suspended and unknown accounts refused");
+  for (const refused of ["someone@gmail.com", "synthetic.itadmin@key2nesthomeloans.com", "synthetic.employee@key2nesthomeloans.com"]) {
+    await page.reload();
+    await page.fill("#dev-email", refused);
+    await page.click("text=Sign in as synthetic user");
+    await page.waitForSelector("text=Access denied");
+  }
+  ok("login screen: redirect; suspended, unknown and unmapped legacy accounts refused");
   await ctx.close();
 }
 
@@ -180,6 +184,7 @@ const stamp = Date.now().toString(36);
   await a.page.goto(BASE + "/wiki/new");
   await a.page.fill("#f-title", title);
   await a.page.selectOption("#f-category", "Policies and procedures");
+  await a.page.selectOption("#f-audience", "general");
   await a.page.fill("#f-body", "# Purpose\n\nSynthetic **browser test** article.\n\n- one\n- two");
   await a.page.click("text=Save draft");
   await a.page.waitForURL(/\/wiki\/browser-article/);
@@ -188,7 +193,7 @@ const stamp = Date.now().toString(36);
   await a.page.click("text=Submit for approval");
   await a.page.waitForSelector("text=in review");
   await a.ctx.close();
-  const r = await session("employee");
+  const r = await session("mlo");
   await r.page.goto(BASE + slug);
   await settled(r.page);
   if (!/Not found/.test(await r.page.locator("main").innerText())) note("employee can open an unpublished article");
@@ -205,6 +210,63 @@ const stamp = Date.now().toString(36);
   ok("wiki: draft hidden → submitted → approved by a second person → visible to employees");
   await r.page.screenshot({ path: `${SHOTS}/06-wiki-article.png` });
   await r.ctx.close();
+}
+
+// ── 3b. Security administration through the real UI ──
+{
+  const { ctx, page } = await session("superadmin", { deviceScaleFactor: 2 });
+  await page.goto(BASE + "/admin?tab=profiles");
+  await settled(page);
+  await page.screenshot({ path: `${SHOTS}/11-security-profiles.png`, fullPage: true });
+  await page.click("text=New profile");
+  await page.fill("#f-name", `Browser Profile ${stamp}`);
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForURL(/profile=custom_browser_profile/);
+  await settled(page);
+  const box = page.getByLabel(`K2N Wiki: view for Browser Profile ${stamp}`);
+  if (await box.isChecked()) note("a new profile did not start with minimum access");
+  await box.click(); // the box ticks only after the server confirms the change
+  await page.waitForSelector("text=Granted wiki.view");
+  await page.reload();
+  await settled(page);
+  if (!(await page.getByLabel(`K2N Wiki: view for Browser Profile ${stamp}`).isChecked())) note("profile permission did not persist");
+  if (!/Inactive/.test(await page.locator("main").innerText())) note("a new profile is not inactive by default");
+  ok("security profile created (inactive, minimum access) and a permission granted through the matrix");
+  // individual override on a Loan Officer, from the employee profile
+  await page.goto(BASE + "/employees");
+  await settled(page);
+  await page.click("main table >> text=Harper Sample-MLO");
+  await page.waitForURL(/\/employees\/[0-9a-f-]{36}$/);
+  await settled(page);
+  await page.click("text=Add override");
+  await page.selectOption("#f-module", "documents");
+  await page.selectOption("#f-action", "create");
+  await page.selectOption("#f-effect", "grant");
+  await page.fill("#f-reason", "Browser test: approved to upload documents");
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForSelector("[role=dialog]", { state: "detached" });
+  await page.waitForFunction(() => /grant\s+Documents: create/i.test(document.querySelector("#security").innerText));
+  await page.locator("#security").screenshot({ path: `${SHOTS}/12-employee-security.png` });
+  await page.locator("#security li", { hasText: "Documents: create" }).getByRole("button", { name: "Remove" }).click();
+  await page.click("[role=dialog] >> text=Confirm");
+  await page.waitForFunction(() => !/Documents: create/i.test(document.querySelector("#security ul.list")?.innerText ?? ""));
+  ok("individual override added, shown in effective permissions and history, then removed");
+  await ctx.close();
+}
+{
+  // a Loan Officer sees only their own record
+  const { ctx, page } = await session("mlo2", { deviceScaleFactor: 2 });
+  await page.goto(BASE + "/employees");
+  await settled(page);
+  const text = await page.locator("main").innerText();
+  if (!text.includes("Indigo") || /Harper|Sample-Founder|Sample-Ops/.test(text)) note("Loan Officer directory is not limited to their own record");
+  await page.fill('input[aria-label="Search the portal"]', "Sample");
+  await page.waitForSelector(".search .pop");
+  await page.waitForFunction(() => !/Searching/.test(document.querySelector(".search .pop").innerText));
+  if (/Harper|Founder|Devon|Emery/.test(await page.locator(".search .pop").innerText())) note("Loan Officer search reveals other employees");
+  await page.screenshot({ path: `${SHOTS}/13-loan-officer-directory.png` });
+  ok("Loan Officer: directory and search show only their own record");
+  await ctx.close();
 }
 
 // ── 4. Mobile ──

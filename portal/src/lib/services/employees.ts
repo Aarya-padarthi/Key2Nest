@@ -4,7 +4,7 @@ import { z } from "zod";
 import { q, one, type Db } from "../db";
 import { audit, diff } from "../audit";
 import { conflict, forbidden, invalid, notFound, stale } from "../errors";
-import { can, type SessionUser } from "../permissions";
+import { RECORD_GROUPS, can, type SessionUser } from "../permissions";
 import { zDate, zOptId, zOptText, zText } from "../http";
 import { startWorkflow } from "./workflows";
 
@@ -26,7 +26,10 @@ export const employeeInput = z.object({
   employment_status: z.enum(["pending_start", "active", "on_leave"]).default("pending_start"),
   nmls_id: z.union([z.string().trim().regex(/^\d{4,12}$/, "NMLS ID must be 4–12 digits"), z.literal(""), z.null()]).optional().transform((v) => v || null),
   responsibilities: zOptText(),
+  /** Access classification of the record (who may see and administer it). Not a job title. */
+  record_group: z.union([z.enum(RECORD_GROUPS), z.literal(""), z.null()]).optional().transform((v) => v || undefined),
 });
+const GROUP_BY_CATEGORY: Record<string, (typeof RECORD_GROUPS)[number]> = { management: "founder", mlo: "loan_officer", administration: "admin" };
 const FIELDS = Object.keys(employeeInput.shape);
 
 export const personnelInput = z.object({
@@ -40,14 +43,14 @@ export const personnelInput = z.object({
 export type EmployeeRow = {
   id: string; employee_code: string; first_name: string; last_name: string; preferred_name: string | null;
   work_email: string; work_phone: string | null; designation: string; department: string; job_category: string;
-  manager_id: string | null; manager_name: string | null; joining_date: string | null; employment_status: string;
+  manager_id: string | null; manager_name: string | null; record_group: string; joining_date: string | null; employment_status: string;
   nmls_id: string | null; responsibilities: string | null; personnel_folder_id: string | null; version: number;
   created_at: string; updated_at: string; archived_at: string | null;
 };
 
 const SELECT = `select e.id, e.employee_code, e.first_name, e.last_name, e.preferred_name, e.work_email, e.work_phone,
   e.designation, e.department, e.job_category, e.manager_id, e.joining_date::text, e.employment_status, e.nmls_id,
-  e.responsibilities, e.personnel_folder_id, e.version, e.created_at, e.updated_at, e.archived_at,
+  e.responsibilities, e.personnel_folder_id, e.record_group, e.version, e.created_at, e.updated_at, e.archived_at,
   (select m.first_name || ' ' || m.last_name from employees m where m.id = e.manager_id) as manager_name
   from employees e`;
 
@@ -90,6 +93,9 @@ async function checkManager(db: Db, managerId: string | null, selfId?: string) {
 export async function createEmployee(db: Db, user: SessionUser, raw: unknown) {
   if (!can(user, "employees.create")) throw forbidden();
   const input = employeeInput.parse(raw);
+  input.record_group ??= GROUP_BY_CATEGORY[input.job_category] ?? "staff";
+  const allowed = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [input.record_group]);
+  if (!allowed?.ok) throw forbidden("You are not authorised to create employee records in this record group.");
   await checkManager(db, input.manager_id);
   const cols = FIELDS;
   const data = input as Record<string, unknown>;
@@ -135,7 +141,11 @@ export async function updateEmployee(db: Db, user: SessionUser, id: string, raw:
   if (["offboarding", "inactive"].includes(before.employment_status) && cols.includes("employment_status")) {
     throw conflict("Employment status is controlled by the offboarding workflow for this employee.");
   }
-  if (cols.includes("manager_id")) await checkManager(db, input.manager_id as string | null, id);
+  if (cols.includes("manager_id") && input.manager_id !== before.manager_id) await checkManager(db, input.manager_id as string | null, id);
+  if (cols.includes("record_group") && input.record_group !== before.record_group) {
+    const ok = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [input.record_group]);
+    if (!ok?.ok) throw forbidden("You are not authorised to move a record into this record group.");
+  }
   if (!cols.length) return before;
   const after = await one<EmployeeRow>(db,
     `update employees set ${cols.map((c, i) => `${c} = $${i + 3}`).join(", ")}, version = version + 1, updated_at = now()
@@ -194,7 +204,8 @@ export async function archiveEmployee(db: Db, user: SessionUser, id: string) {
   const cur = await one<{ employment_status: string; employee_code: string }>(db, "select employment_status, employee_code from employees where id = $1 and archived_at is null", [id]);
   if (!cur) throw notFound("Employee");
   if (cur.employment_status !== "inactive") throw conflict("Only inactive employees can be archived. Complete offboarding first.");
-  await db.query("update employees set archived_at = now(), version = version + 1 where id = $1", [id]);
+  const done = await db.query("update employees set archived_at = now(), version = version + 1 where id = $1", [id]);
+  if (!done.rowCount) throw forbidden("You are not authorised to archive this record. Nothing was changed.");
   await audit(db, user, "archive", "employee", id, `Archived employee ${cur.employee_code}`);
 }
 

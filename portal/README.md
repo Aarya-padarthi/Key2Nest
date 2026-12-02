@@ -21,13 +21,12 @@ npm run dev                     # http://localhost:3000
 
 Sign in on the login page with a synthetic account (development sign-in, no password):
 `synthetic.<role>@key2nesthomeloans.com`, where `<role>` is one of
-`founder, superadmin, itadmin, opsadmin, hradmin, complianceadmin, financeadmin, mlo, mlo2,
-processor, employee, readonly`. `synthetic.suspended@…` and `synthetic.pending@…` exist to
-demonstrate refusal.
+`superadmin, founder, opsadmin, hradmin` (both Admin), `mlo, mlo2` (both Loan Officer). The
+remaining synthetic accounts (`itadmin`, `employee`, `suspended`, `pending`, …) are refused by design.
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Production build, then 94 API/database tests against the built app on a throw-away database |
+| `npm test` | Production build, then 137 API/database tests against the built app on a throw-away database |
 | `npm run test:e2e` | Browser checks against a running `npm run dev` (needs Playwright on the machine) |
 | `npm run typecheck` / `npm run lint` / `npm run build` | Static checks and production build |
 | `npm run db:migrate` | Apply new migrations only · `npm run db:reset` rebuilds a **local** database (refuses non-local hosts) |
@@ -75,35 +74,62 @@ To enable Google sign-in (BLOCKED — needs a Workspace administrator): create a
 client, add redirect URI `<K2N_BASE_URL>/api/auth/google/callback`, set `GOOGLE_CLIENT_ID`,
 `GOOGLE_CLIENT_SECRET`, `K2N_BASE_URL`.
 
-## 4. Role and permission matrix (ASSUMPTION — default, to be validated by management)
+## 4. Security profiles (Approved Security Profile Requirements V1.0)
 
-`v` view · `va` view all records (tasks, mortgage) · `c` create · `e` edit · `ap` approve ·
-`x` export · `ar` archive · `m` manage. Blank = denied. Live matrix: **Users & Roles → Role &
-permission matrix**.
+Exactly four profiles are active. The eleven earlier development roles remain only as **inactive
+legacy profiles** (an inactive profile grants nothing). Profiles, permissions and record scopes are
+data: new profiles are created under **Administration → Users & Security Profiles** with no code change.
 
-| Module | Founder | Super admin | IT | Ops | HR | Compliance | Finance | MLO | Processor | Employee | Read-only |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Employee directory | v x | v c e ar x | v | v c e x | v c e ar x | v | v | v | v | v | v |
-| Confidential personnel | v | | | | v e | | | | | | |
-| Onboarding | v | v e m | | v e | v e m | v | | | | | |
-| K2N Wiki | v c e ap | v c e ap ar | v c e | v c e | v c e | v c e ap | v | v | v | v | v |
-| Documents | v c e ar | v c e ar m | v | v c e | v c e | v c e ar | v c e | v | v | v | v |
-| Announcements | v c e ap | v c e ap ar | v c | v c e | v c e | v c | v | v | v | v | v |
-| Tasks | v va c e | v va c e ar | v c e | v va c e | v va c e | v c e | v c e | v c e | v c e | v c e | v |
-| Compliance & licensing | v x | v | | v | v | v c e ar x m | | own | own | own | own |
-| Mortgage operations | v va | | | v va c e ar | | v va | v va | v c e (own) | v e (assigned) | | |
-| Finance & accounting | v ap x | | | | | | v c e ar x | | | | |
-| Administration | v | v e m | v e m | | | | | | | | |
-| Audit log | v | v x | v | | | v | | | | | |
-| Cybersecurity | v | v c e ar | v c e ar | | | | | | | | |
+`v` view · `va` view all · `c` create · `e` edit · `ap` approve · `x` export · `ar` archive · `m` manage. Blank = denied.
 
-Notes: super administrators deliberately have **no** finance, personnel or loan access by default.
-Everyone sees their own personnel record, licences, training and onboarding. A document is visible
-only with `documents.view` **and** `view` on the module that owns its folder (e.g. `03_Finance…` →
-finance). Stage owners can act on their own workflow stages. Content cannot be approved by the
-person who submitted it (`approvals.require_second_person`).
+| Module | Super Admin | Partner / Founder | Admin | Loan Officer |
+|---|---|---|---|---|
+| Employee records it may **view** | all | Founders, Admins, LOs, staff (professional fields) | Admins, LOs, staff | own record only |
+| Employee records it may **edit** | all | none | LOs, staff | none |
+| Employee directory | all | v | v c e ar x | v (own) |
+| Confidential personnel *(protected)* | all | | *(individual grant only)* | own |
+| Onboarding / offboarding | all | | v e m | own |
+| Compliance, licensing, training | all | v | v c e ar x m | own |
+| K2N Wiki | all | v va ap | v va c e | v (general audience) |
+| Documents | all | v ar (approve archive) | v c e | v (general folders) |
+| Announcements | all | v c ap | v c e | v |
+| Tasks | all | v c e (own) | v va c e | v c e (own) |
+| Mortgage operations | all | v va | | v c e (assigned) |
+| Finance *(protected)* | all | | | |
+| Users & security profiles *(protected)* | all | | v e (delegated: Loan Officer accounts) | |
+| System configuration, audit, cybersecurity *(protected)* | all | | | |
 
-The in-app matrix is authoritative if this table and the database ever differ.
+How it resolves (one definition, in the database — `user_can()` in migration 004):
+effective permission = profile permissions + individual grants − individual denials; **a denial
+always wins**; Super Admin is full-access but still authenticated, CSRF-checked, validated and audited.
+
+Delegation limits (enforced by database policies and triggers as well as handlers):
+- Nobody can change their own profile, status or permissions, or the profile they belong to.
+- Only a Super Admin can assign/remove Super Admin, change the four system profiles, grant
+  *protected* permissions, delegate profile management, or activate a new profile.
+- An Admin can assign and administer only profiles delegated to them (Loan Officer) and grant only
+  permissions they hold themselves that are not protected. Profile management (`access.manage`) is
+  not part of the Admin profile; a Super Admin grants it individually.
+- The last active Super Admin cannot be removed, demoted, deactivated or restricted.
+- New employees get no portal account; new accounts start **pending**; new profiles start **inactive** with no permissions.
+
+Content classification: wiki articles carry an audience (`unclassified` → not publishable,
+`general`, `management`); documents follow their folder's owning module; announcements are
+company-wide or per department.
+
+### Upgrading an existing database (e.g. the Codespace) — non-destructive
+
+```bash
+git pull
+npm install
+npm run db:migrate      # applies 004_security_profiles.sql only; do NOT run db:reset
+```
+
+Then restart `npx next dev -H 127.0.0.1 -p 3000`. Everyone is signed out once. Accounts after the
+upgrade: `synthetic.superadmin@…` (Super Admin), `synthetic.founder@…` (Partner / Founder),
+`synthetic.opsadmin@…` and `synthetic.hradmin@…` (Admin), `synthetic.mlo@…` and `synthetic.mlo2@…`
+(Loan Officer). The other synthetic accounts were **not** mapped: they are pending on inactive
+legacy profiles and are refused at sign-in until a Super Admin assigns a profile.
 
 ## 5. Modules
 
@@ -123,7 +149,9 @@ The in-app matrix is authoritative if this table and the database ever differ.
 
 ## 6. Verification evidence (CONFIRMED on 2026-12-01 in the build environment)
 
-`npm test` → 94/94 passing against the production build; `npm run test:e2e` → all checks passing;
+`npm test` → 137/137 passing against the production build, on a fresh database and again on a
+database upgraded from the baseline (`K2N_TEST_FROM_BASELINE=1`); `tests/security.test.ts` holds the
+security-profile authorization tests; `npm run test:e2e` → all checks passing;
 `tsc --noEmit`, `eslint .` and `next build` clean.
 
 | # | Acceptance criterion | Result | Evidence |
@@ -149,10 +177,10 @@ The in-app matrix is authoritative if this table and the database ever differ.
 | 19 | Audit history | PASS (append-only at database level) | `workflow.test.ts` |
 | 20 | No synthetic auth bypass in production build | PASS | `build.test.ts` AC20 |
 | 21 | No credentials in source or client payloads | PASS (pattern scan of source and browser bundles) | `build.test.ts` AC21 |
-| 22 | Automated tests pass | PASS | 94/94 |
+| 22 | Automated tests pass | PASS | 137/137 |
 | 23 | Type check, lint, production build | PASS | |
 | 24 | Desktop and mobile usable | PASS (1440px and iPhone 13 emulation, Chromium only) | e2e |
-| 25 | All navigation and action controls work | PARTIAL — every nav link, tab and first detail page for all 11 roles, plus the main create/edit/approve/upload flows, were exercised in a browser; not every button on every page was clicked | e2e |
+| 25 | All navigation and action controls work | PARTIAL — every nav link, tab and first detail page for all four profiles (six accounts), plus the main create/edit/approve/upload flows, were exercised in a browser; not every button on every page was clicked | e2e |
 
 ## 7. Simulated or not verified
 
@@ -191,10 +219,10 @@ The in-app matrix is authoritative if this table and the database ever differ.
 
 ## 10. Open business decisions
 
-1. Confirm or correct the role/permission matrix (notably: should founders see confidential personnel records; should MLOs see all `02_Mortgage_Operations` documents).
+1. Confirm the per-module details of the four-profile matrix in §4 where the requirements were silent: Partner / Founder currently has **no finance access** and read-only licensing/training; Admin has no mortgage access.
 2. Provide the MLO onboarding SOP so placeholder stages can be replaced.
 3. Which roles require BSA/AML and other training; licence renewal rules per state.
-4. Whether one person may hold more than one role (currently one role per account).
+4. Which record group non-LO staff belong to (`staff` today) and whether Admins may edit other Admins' records (currently no).
 5. Per-employee subfolders under `Personnel_Records/<Employee ID>` — acceptable within the frozen structure?
 6. What employment status change, if any, onboarding completion should trigger (currently none).
 7. Hosting model and whether network-level restriction is required in addition to sign-in.

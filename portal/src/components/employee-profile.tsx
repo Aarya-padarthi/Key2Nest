@@ -8,6 +8,7 @@ import { listResource } from "@/lib/resources";
 import { listDocuments } from "@/lib/services/documents";
 import { employeeFields } from "@/lib/forms";
 import { ActionButton, Badge, DataTable, FormButton } from "@/components/ui";
+import { SecurityPanel, loadSecurity } from "@/components/security-panel";
 import { fmt } from "@/lib/format";
 
 /** Loads everything the viewer is allowed to see about one employee. Restricted parts come back empty. */
@@ -25,6 +26,7 @@ export async function loadProfile(db: Db, user: SessionUser, id: string) {
     documents: can(user, "documents.view") ? await listDocuments(db, { entity: { type: "employee", id } }) : [],
     history: await employeeHistory(db, id),
     lookups: can(user, "employees.edit") ? await lookups(db) : null,
+    security: await loadSecurity(db, user, id),
   };
 }
 
@@ -41,7 +43,7 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
         <span style={{ flex: 1 }} />
         {edit && p.lookups && (
           <FormButton label="Edit employee" variant="primary"
-            spec={{ title: `Edit ${e.first_name} ${e.last_name}`, fields: employeeFields({ ...p.lookups, employees: p.lookups.employees.filter((o) => o.value !== e.id) }).filter((f) => !(["offboarding", "inactive"].includes(e.employment_status) && f.name === "employment_status")),
+            spec={{ title: `Edit ${e.first_name} ${e.last_name}`, fields: employeeFields({ ...p.lookups, employees: [...p.lookups.employees.filter((o) => o.value !== e.id), ...(e.manager_id && !p.lookups.employees.some((o) => o.value === e.manager_id) ? [{ value: e.manager_id, label: "Current manager (restricted record)" }] : [])] }).filter((f) => !(["offboarding", "inactive"].includes(e.employment_status) && f.name === "employment_status")),
               url: `/api/employees/${e.id}`, method: "PATCH", extra: { version: e.version }, success: "Employee updated. Dependent views now show the new information." }}
             initial={e} />
         )}
@@ -64,9 +66,10 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
             <dt>Job category</dt><dd style={{ textTransform: "capitalize" }}>{e.job_category}</dd>
             <dt>Work email</dt><dd><a href={`mailto:${e.work_email}`}>{e.work_email}</a></dd>
             <dt>Work phone</dt><dd>{e.work_phone ?? "—"}</dd>
-            <dt>Reports to</dt><dd>{e.manager_id ? <Link href={`/employees/${e.manager_id}`}>{e.manager_name}</Link> : "—"}</dd>
+            <dt>Reports to</dt><dd>{e.manager_id && e.manager_name ? <Link href={`/employees/${e.manager_id}`}>{e.manager_name}</Link> : "—"}</dd>
             <dt>Joining date</dt><dd>{fmt("date", e.joining_date)}</dd>
             <dt>NMLS ID</dt><dd>{e.nmls_id ?? "—"}</dd>
+            {p.lookups && <><dt>Record access group</dt><dd style={{ textTransform: "capitalize" }}>{e.record_group.replace("_", " ")}</dd></>}
             <dt>Responsibilities</dt><dd>{e.responsibilities ?? "—"}</dd>
           </dl>
         </section>
@@ -90,6 +93,8 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
           ) : <div className="empty"><b>Restricted</b>Confidential personnel details are visible only to authorised HR personnel and the employee.</div>}
         </section>
       </div>
+
+      {p.security && <SecurityPanel s={p.security} user={user} employeeId={e.id} />}
 
       {(p.stages.length > 0) && (
         <section className="card">

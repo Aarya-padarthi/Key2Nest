@@ -48,6 +48,7 @@ export default async function Article({ params }: { params: Promise<{ slug: stri
             <h3>About this article</h3>
             <dl className="dl">
               <dt>Owner</dt><dd>{a.owner_name ?? "—"}</dd>
+              {editor && <><dt>Audience</dt><dd style={{ textTransform: "capitalize" }}>{a.audience}</dd></>}
               <dt>Published</dt><dd>{fmt("datetime", a.published_at)}</dd>
               <dt>Last reviewed</dt><dd>{fmt("date", a.last_reviewed_on)}</dd>
               <dt>Next review</dt><dd>{fmt("date", a.next_review_on)}</dd>

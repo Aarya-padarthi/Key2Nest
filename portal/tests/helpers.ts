@@ -30,7 +30,10 @@ export type Client = {
 
 /** Opens a real server-side session for a seeded user (the same rows a Google sign-in would create). */
 export async function login(key: string): Promise<Client> {
-  const uid = await userId(key);
+  return loginAs(await userId(key));
+}
+/** Session for any account by id (used for accounts the tests create themselves). */
+export async function loginAs(uid: string): Promise<Client> {
   const token = randomBytes(32).toString("base64url");
   const csrf = randomBytes(24).toString("base64url");
   await admin.query("insert into sessions (token_hash, user_id, csrf_token, expires_at) values ($1,$2,$3, now() + interval '2 hours')",
@@ -90,4 +93,14 @@ export function newEmployee(over: Record<string, unknown> = {}) {
     first_name: "Test", last_name: `Person-${u}`, work_email: `test.${u}@${DOMAIN}`, designation: "Mortgage Loan Originator",
     department: "Sales", job_category: "mlo", employment_status: "pending_start", joining_date: "2027-01-15", ...over,
   };
+}
+
+/** Creates a synthetic Loan Officer employee with an active portal account, through the real admin APIs. */
+export async function makeLoanOfficer(adminClient: Client, over: Record<string, unknown> = {}) {
+  const input = newEmployee(over);
+  const e = await adminClient.send("POST", "/api/employees", input);
+  if (e.status !== 200) throw new Error(`employee create failed: ${JSON.stringify(e.error)}`);
+  const u = await adminClient.send("POST", "/api/access/users", { employee_id: e.data.id, role: "loan_officer", status: "active" });
+  if (u.status !== 200) throw new Error(`account create failed: ${JSON.stringify(u.error)}`);
+  return { employeeId: e.data.id as string, code: e.data.employee_code as string, userId: u.data.id as string, input, client: await loginAs(u.data.id) };
 }

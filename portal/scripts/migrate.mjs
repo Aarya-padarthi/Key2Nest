@@ -7,6 +7,8 @@ import { join } from "node:path";
 const adminUrl = need("DATABASE_ADMIN_URL");
 const appUrl = new URL(need("DATABASE_URL"));
 const reset = process.argv.includes("--reset");
+// `--through=<file>` stops after that migration (used to rehearse upgrades from an earlier state).
+const through = process.argv.find((a) => a.startsWith("--through="))?.split("=")[1];
 const client = new pg.Client({ connectionString: adminUrl });
 await client.connect();
 try {
@@ -27,6 +29,7 @@ try {
   const done = new Set((await client.query("select name from schema_migrations")).rows.map((r) => r.name));
   const dir = join(import.meta.dirname, "..", "db", "migrations");
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    if (through && file > through) break;
     if (done.has(file)) continue;
     await client.query("begin");
     try {

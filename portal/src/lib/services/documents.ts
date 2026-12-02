@@ -201,6 +201,9 @@ export async function decideArchive(db: Db, user: SessionUser, requestId: string
     throw forbidden("Approval must come from someone other than the requester.");
   }
   await db.query("update archive_requests set status = $2, decided_by = $3, decided_at = now() where id = $1", [requestId, approve ? "approved" : "rejected", user.id]);
-  if (approve) await db.query("update documents set archived_at = now(), version = version + 1 where id = $1", [r.document_id]);
+  if (approve) {
+    const done = await db.query("update documents set archived_at = now(), version = version + 1 where id = $1 and archived_at is null", [r.document_id]);
+    if (!done.rowCount) throw forbidden("You do not have access to archive this document. Nothing was changed.");
+  }
   await audit(db, user, approve ? "document.archive" : "document.archive_rejected", "document", r.document_id, approve ? "Archived document (request approved)" : "Archive request rejected");
 }

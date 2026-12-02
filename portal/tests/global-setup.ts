@@ -43,8 +43,15 @@ export default async function setup() {
   mkdirSync(".data", { recursive: true });
   writeFileSync(".data/test-server.log", "");
   const env = { ...process.env, ...TEST_ENV };
-  execFileSync("node", ["scripts/migrate.mjs", "--reset"], { env, stdio: "pipe" });
-  execFileSync("node", ["scripts/seed.mjs"], { env, stdio: "pipe" });
+  if (process.env.K2N_TEST_FROM_BASELINE === "1") {
+    // Upgrade rehearsal: schema and synthetic data exactly as at the development baseline, then later migrations on top.
+    execFileSync("node", ["scripts/migrate.mjs", "--reset", "--through=003_reference_data.sql"], { env, stdio: "pipe" });
+    execFileSync("node", ["tests/fixtures/baseline-seed.mjs"], { env, stdio: "pipe" });
+    execFileSync("node", ["scripts/migrate.mjs"], { env, stdio: "pipe" });
+  } else {
+    execFileSync("node", ["scripts/migrate.mjs", "--reset"], { env, stdio: "pipe" });
+    execFileSync("node", ["scripts/seed.mjs"], { env, stdio: "pipe" });
+  }
   server = await startServer(3100);
   Object.assign(process.env, TEST_ENV);
   return async () => {

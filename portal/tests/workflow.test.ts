@@ -4,7 +4,7 @@ import { startServer } from "./global-setup";
 
 let hr: Client, ops: Client, it_: Client, comp: Client, emp: Client, superAdmin: Client, founder: Client, mlo: Client;
 beforeAll(async () => {
-  [hr, ops, it_, comp, emp, superAdmin, founder, mlo] = await Promise.all(["hradmin", "opsadmin", "itadmin", "complianceadmin", "employee", "superadmin", "founder", "mlo"].map(login));
+  [hr, ops, it_, comp, emp, superAdmin, founder, mlo] = await Promise.all(["hradmin", "opsadmin", "opsadmin", "opsadmin", "mlo2", "superadmin", "founder", "mlo"].map(login));
 });
 const stagesOf = async (c: Client, id: string) => (await c.get(`/api/onboarding/${id}`)).data.stages as { id: string; stage_key: string; status: string; version: number; employee_id: string; owner_role: string }[];
 
@@ -24,7 +24,9 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
     expect(after).toBe(before + 1);
   });
   it("3. the employee appears in the directory for authorised users", async () => {
-    expect((await emp.get("/api/employees")).data.some((e: any) => e.id === id && e.employee_code === code)).toBe(true);
+    for (const c of [founder, ops, superAdmin]) expect((await c.get("/api/employees")).data.some((e: any) => e.id === id && e.employee_code === code)).toBe(true);
+    // …and stays invisible to Loan Officers, who see only their own record.
+    expect((await emp.get("/api/employees")).data.some((e: any) => e.id === id)).toBe(false);
   });
   it("4–5. onboarding stages and the first tasks were generated for the owning teams", async () => {
     const stages = await stagesOf(hr, id);
@@ -32,7 +34,7 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
     expect(stages.filter((s) => s.status === "ready").map((s) => s.stage_key)).toEqual(["documents", "accounts"]); // parallel stages
     expect(stages.filter((s) => s.status === "blocked")).toHaveLength(4);
     const tasks = (await admin.query("select assignee_role, status from tasks where related_employee_id = $1 order by assignee_role", [id])).rows;
-    expect(tasks).toEqual([{ assignee_role: "hr_admin", status: "open" }, { assignee_role: "it_admin", status: "open" }]);
+    expect(tasks).toEqual([{ assignee_role: "admin", status: "open" }, { assignee_role: "admin", status: "open" }]);
     expect((await it_.get("/api/tasks")).data.some((t: any) => t.related_employee_id === id)).toBe(true);
   });
   it("6. applicable compliance records were initialised", async () => {
@@ -45,7 +47,7 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
     expect(f).toEqual({ path: `01_People_and_Onboarding/Personnel_Records/${code}`, access_module: "personnel" });
   });
   it("9–10. an update to the employee is reflected in every dependent view", async () => {
-    const created = await it_.send("POST", "/api/admin/users", { employee_id: id, role: "mlo", status: "active" });
+    const created = await it_.send("POST", "/api/access/users", { employee_id: id, role: "loan_officer", status: "active" });
     expect(created.status).toBe(200);
     const cur = (await hr.get(`/api/employees/${id}`)).data;
     const res = await hr.send("PATCH", `/api/employees/${id}`, { version: cur.version, last_name: "Renamed-Person", department: "Processing" });
@@ -56,8 +58,9 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
     expect((await it_.get("/api/tasks")).data.find((t: any) => t.related_employee_id === id).employee_name).toBe("Test Renamed-Person");
     expect((await comp.get("/api/r/training_records")).data.find((r: any) => r.employee_id === id).employee_name).toBe("Test Renamed-Person");
     expect((await hr.get(`/api/onboarding/${id}`)).data.emp.name).toBe("Test Renamed-Person");
-    expect((await it_.get("/api/admin/users")).data.find((u: any) => u.id === created.data.id).display_name).toBe("Test Renamed-Person");
-    expect((await emp.get("/api/search?q=Renamed-Person")).data[0]).toMatchObject({ type: "Employee", title: "Test Renamed-Person" });
+    expect((await it_.get("/api/access/users")).data.find((u: any) => u.id === created.data.id).display_name).toBe("Test Renamed-Person");
+    expect((await founder.get("/api/search?q=Renamed-Person")).data[0]).toMatchObject({ type: "Employee", title: "Test Renamed-Person" });
+    expect((await emp.get("/api/search?q=Renamed-Person")).data).toEqual([]);
     expect(await (await hr.raw("/onboarding")).text()).toContain("Test Renamed-Person");
   });
   it("11. the audit trail captured who did what", async () => {
@@ -74,6 +77,8 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
     expect((await emp.get(`/api/employees/${id}/personnel`)).status).toBe(403);
     expect((await emp.get(`/api/onboarding/${id}`)).status).toBe(404);
     expect((await emp.send("DELETE", `/api/employees/${id}`)).status).toBe(403);
+    expect((await emp.get(`/api/employees/${id}`)).status).toBe(404);
+    expect((await founder.send("PATCH", `/api/employees/${id}`, { version: cur.version, designation: "CEO" })).status).toBe(403); // founders read, they do not administer
   });
   it("AC9. records persist across a fresh application process", async () => {
     const second = await startServer(3101);
@@ -125,7 +130,7 @@ describe("AC11 — onboarding stays attached to the right employee", () => {
     s = await stagesOf(hr, id);
     await hr.send("POST", `/api/onboarding/stages/${by("documents").id}`, { action: "complete", version: by("documents").version });
     // the owning team (IT) completes its stage from the task list — no second tracker
-    const itTask = (await it_.get("/api/tasks")).data.find((t: any) => t.related_employee_id === id);
+    const itTask = (await it_.get("/api/tasks")).data.find((t: any) => t.related_employee_id === id && t.title.includes("Create company accounts"));
     expect((await emp.send("PATCH", `/api/tasks/${itTask.id}`, { version: itTask.version, status: "done" })).status).toBe(404); // not their task
     expect((await it_.send("PATCH", `/api/tasks/${itTask.id}`, { version: itTask.version, status: "done", completion_evidence: "accounts created" })).status).toBe(200);
     s = await stagesOf(hr, id);
@@ -141,11 +146,11 @@ describe("AC11 — onboarding stays attached to the right employee", () => {
   it("offboarding generates tasks and revokes portal access when it completes", async () => {
     const e = newEmployee({ job_category: "other", designation: "Assistant", employment_status: "active" });
     const id = (await hr.send("POST", "/api/employees", e)).data.id;
-    await it_.send("POST", "/api/admin/users", { employee_id: id, role: "employee", status: "active" });
+    await it_.send("POST", "/api/access/users", { employee_id: id, role: "loan_officer", status: "active" });
     const uid = (await row<{ id: string }>("select id from portal_users where employee_id = $1", [id])).id;
     await admin.query("insert into sessions (token_hash, user_id, csrf_token, expires_at) values ('leaver-hash', $1, 'c', now() + interval '1 hour')", [uid]);
     const cur = (await hr.get(`/api/employees/${id}`)).data;
-    expect((await ops.send("POST", `/api/employees/${id}/offboard`, { version: cur.version })).status).toBe(403); // needs employees.archive
+    expect((await founder.send("POST", `/api/employees/${id}/offboard`, { version: cur.version })).status).toBe(403); // needs employees.archive
     expect((await hr.send("POST", `/api/employees/${id}/offboard`, { version: cur.version })).status).toBe(200);
     expect((await hr.send("POST", `/api/employees/${id}/offboard`, { version: cur.version + 1 })).status).toBe(409); // already started
     let s = (await stagesOf(hr, id)).filter((x) => ["revoke_access", "return_assets", "final_hr"].includes(x.stage_key));
@@ -183,7 +188,7 @@ describe("AC12 — duplicate prevention", () => {
   it("rejects duplicate licences, portal accounts and a second conversion of the same lead", async () => {
     const mloEmp = await empId("mlo");
     expect((await comp.send("POST", "/api/r/mlo_licences", { employee_id: mloEmp, state: "tx", licence_type: "MLO", status: "pending", sponsorship_status: "requested" })).status).toBe(409);
-    expect((await it_.send("POST", "/api/admin/users", { employee_id: mloEmp, role: "mlo" })).status).toBe(409);
+    expect((await it_.send("POST", "/api/access/users", { employee_id: mloEmp, role: "loan_officer" })).status).toBe(409);
     const lead = await row<{ id: string; version: number }>("select id, version from leads where contact_label = 'Synthetic Lead 003'");
     const first = await mlo.send("POST", `/api/mortgage/leads/${lead.id}/convert`, { version: lead.version, channel: "wholesale" });
     expect(first.status).toBe(200);
@@ -234,17 +239,19 @@ describe("AC17 / AC18 — validation, honest failures and concurrent edits", () 
   });
   it("prevents circular reporting lines", async () => {
     const [f, o] = [await empId("founder"), await empId("opsadmin")];
-    const cur = (await hr.get(`/api/employees/${f}`)).data;
-    expect((await hr.send("PATCH", `/api/employees/${f}`, { version: cur.version, manager_id: o })).status).toBe(422);
-    expect((await hr.send("PATCH", `/api/employees/${f}`, { version: cur.version, manager_id: f })).status).toBe(422);
+    const cur = (await superAdmin.get(`/api/employees/${f}`)).data;
+    expect((await superAdmin.send("PATCH", `/api/employees/${f}`, { version: cur.version, manager_id: o })).status).toBe(422);
+    expect((await superAdmin.send("PATCH", `/api/employees/${f}`, { version: cur.version, manager_id: f })).status).toBe(422);
   });
-  it("keeps finance amounts out of the audit trail and gives founders read-only finance access", async () => {
-    const fin = await login("financeadmin");
+  it("keeps finance amounts out of the audit trail and finance records away from other profiles", async () => {
+    const fin = await login("superadmin");
     const rec = (await fin.get("/api/r/compensation_records")).data[0];
     expect((await fin.send("PATCH", `/api/r/compensation_records/${rec.id}`, { version: rec.version, amount_cents: 777700 })).status).toBe(200);
     const a = await row<{ changes: any }>("select changes from audit_log where entity_type = 'compensation_records' and entity_id = $1 order by id desc limit 1", [rec.id]);
     expect(a.changes).toEqual({ amount_cents: "changed" });
-    expect((await founder.get("/api/r/compensation_records")).status).toBe(200);
-    expect((await founder.send("PATCH", `/api/r/compensation_records/${rec.id}`, { version: rec.version + 1, amount_cents: 1 })).status).toBe(403);
+    for (const c of [founder, ops, mlo]) {
+      expect((await c.get("/api/r/compensation_records")).status).toBe(403);
+      expect((await c.send("PATCH", `/api/r/compensation_records/${rec.id}`, { version: rec.version + 1, amount_cents: 1 })).status).toBe(403);
+    }
   });
 });

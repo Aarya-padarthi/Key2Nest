@@ -373,7 +373,7 @@ export function DataTable({
   rows: Row[];
   searchKeys?: string[];
   filters?: { key: string; label: string; options?: Option[] }[];
-  edit?: { spec: Omit<FormSpec, "url" | "method">; url: string };
+  edit?: { spec: Omit<FormSpec, "url" | "method">; url: string; label?: string; showIf?: string };
   actions?: RowAction[];
   empty?: string;
   exportHref?: string;
@@ -452,7 +452,7 @@ export function DataTable({
                   })}
                   {hasActions && (
                     <td className="actions">
-                      {edit && <button type="button" className="btn sm" onClick={() => setEditing(r)}>Edit</button>}
+                      {edit && (!edit.showIf || Boolean(r[edit.showIf])) && <button type="button" className="btn sm" onClick={() => setEditing(r)}>{edit.label ?? "Edit"}</button>}
                       {actions?.filter((a) => !a.showIf || a.showIf.in.includes(String(r[a.showIf.key]))).map((a) => (
                         <ActionButton key={a.label} small spec={{ ...a, url: fill(a.url, r), body: a.withVersion ? { ...(a.body ?? {}), version: r.version } : a.body }} />
                       ))}

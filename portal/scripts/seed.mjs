@@ -20,7 +20,12 @@ try {
   await db.query("begin");
   if ((await one("select count(*)::int as n from employees")).n > 0) throw new Error("Database already contains employees. Use `npm run db:reset` to rebuild it.");
 
-  // ── People: one synthetic account per role ──
+  // ── People ──
+  // Approved security profiles: Super Admin, Partner / Founder, Admin (two accounts), Loan Officer (two accounts).
+  // The remaining accounts keep an inactive legacy profile and stay pending: they have no access until
+  // an administrator assigns an approved profile.
+  const PROFILE = { founder: "founder", super_admin: "super_admin", ops_admin: "admin", hr_admin: "admin", mlo: "loan_officer", mlo2: "loan_officer" };
+  const GROUP = { management: "founder", mlo: "loan_officer", administration: "admin" };
   const people = [
     ["founder", "Avery", "Sample-Founder", "Managing Partner", "Management", "management", null],
     ["super_admin", "Blake", "Sample-Admin", "Portal Administrator", "Administration", "administration", "founder"],
@@ -40,15 +45,15 @@ try {
   for (const [key, first, last, title, dept, cat, mgr] of people) {
     const mail = `synthetic.${key.replace("_", "")}@${DOMAIN}`;
     const e = await one(
-      `insert into employees (first_name, last_name, work_email, work_phone, designation, department, job_category, manager_id, joining_date, employment_status, nmls_id, responsibilities)
-       values ($1,$2,$3,$4,$5,$6,$7,$8, current_date - 200, 'active', $9, 'Synthetic record for development and testing.') returning id, employee_code`,
-      [first, last, mail, key === "employee" ? null : "555-0100", title, dept, cat, mgr ? emp[mgr].id : null, cat === "mlo" ? String(9000000 + Object.keys(emp).length) : null]);
+      `insert into employees (first_name, last_name, work_email, work_phone, designation, department, job_category, manager_id, joining_date, employment_status, nmls_id, responsibilities, record_group)
+       values ($1,$2,$3,$4,$5,$6,$7,$8, current_date - 200, 'active', $9, 'Synthetic record for development and testing.', $10) returning id, employee_code`,
+      [first, last, mail, key === "employee" ? null : "555-0100", title, dept, cat, mgr ? emp[mgr].id : null, cat === "mlo" ? String(9000000 + Object.keys(emp).length) : null, GROUP[cat] ?? "staff"]);
     emp[key] = e;
     await db.query("insert into personnel_records (employee_id, personal_email, emergency_contact) values ($1,$2,$3)", [e.id, `${first.toLowerCase()}@example.invalid`, "Synthetic contact — 555-0199"]);
     const f = await one("insert into folders (parent_id, name, path, access_module) values ($1,$2,$3,'personnel') returning id", [personnelRoot.id, e.employee_code, `${personnelRoot.path}/${e.employee_code}`]);
     await db.query("update employees set personnel_folder_id = $2 where id = $1", [e.id, f.id]);
-    const role = key === "mlo2" ? "mlo" : key;
-    usr[key] = (await one("insert into portal_users (employee_id, email, display_name, role, status) values ($1,$2,$3,$4,'active') returning id", [e.id, mail, `${first} ${last}`, role])).id;
+    usr[key] = (await one("insert into portal_users (employee_id, email, display_name, role, status) values ($1,$2,$3,$4,$5) returning id",
+      [e.id, mail, `${first} ${last}`, PROFILE[key] ?? key, PROFILE[key] ? "active" : "pending"])).id;
   }
   // Accounts that must be refused: a suspended user and a company account that was never approved.
   const sus = await one(`insert into employees (first_name, last_name, work_email, designation, department, job_category, employment_status) values ('Morgan','Sample-Suspended',$1,'Former Contractor','Administration','other','on_leave') returning id`, [`synthetic.suspended@${DOMAIN}`]);
@@ -70,30 +75,30 @@ try {
     return t.id;
   };
   const mloTpl = await tpl("onboarding", "MLO Onboarding (placeholder)", ["mlo"], [
-    ["documents", "Collect signed onboarding documents", "hr_admin", [], 3, ["Signed offer letter", "Signed handbook acknowledgment"], "All required documents received and filed."],
-    ["accounts", "Create company accounts and system access", "it_admin", [], 3, [], "Company account created and access recorded on the employee profile."],
-    ["licensing", "Verify NMLS record and request sponsorship", "compliance_admin", ["documents"], 10, [], "Sponsorship status recorded for each applicable state."],
-    ["training", "Assign required training", "compliance_admin", ["accounts"], 10, [], "Required training assigned and recorded."],
-    ["orientation", "Orientation and tools walkthrough", "hr_admin", ["accounts"], 7, [], "Orientation completed."],
-    ["signoff", "Onboarding sign-off", "ops_admin", ["licensing", "training", "orientation"], 14, [], "All earlier stages complete."],
+    ["documents", "Collect signed onboarding documents", "admin", [], 3, ["Signed offer letter", "Signed handbook acknowledgment"], "All required documents received and filed."],
+    ["accounts", "Create company accounts and system access", "admin", [], 3, [], "Company account created and access recorded on the employee profile."],
+    ["licensing", "Verify NMLS record and request sponsorship", "admin", ["documents"], 10, [], "Sponsorship status recorded for each applicable state."],
+    ["training", "Assign required training", "admin", ["accounts"], 10, [], "Required training assigned and recorded."],
+    ["orientation", "Orientation and tools walkthrough", "admin", ["accounts"], 7, [], "Orientation completed."],
+    ["signoff", "Onboarding sign-off", "admin", ["licensing", "training", "orientation"], 14, [], "All earlier stages complete."],
   ]);
   await tpl("onboarding", "General Staff Onboarding (placeholder)", ["processor", "administration", "finance", "compliance", "it", "other"], [
-    ["documents", "Collect signed onboarding documents", "hr_admin", [], 3, ["Signed offer letter"], "All required documents received and filed."],
-    ["accounts", "Create company accounts and system access", "it_admin", [], 3, [], "Company account created."],
-    ["orientation", "Orientation and tools walkthrough", "hr_admin", ["accounts"], 7, [], "Orientation completed."],
-    ["signoff", "Onboarding sign-off", "ops_admin", ["documents", "orientation"], 10, [], "All earlier stages complete."],
+    ["documents", "Collect signed onboarding documents", "admin", [], 3, ["Signed offer letter"], "All required documents received and filed."],
+    ["accounts", "Create company accounts and system access", "admin", [], 3, [], "Company account created."],
+    ["orientation", "Orientation and tools walkthrough", "admin", ["accounts"], 7, [], "Orientation completed."],
+    ["signoff", "Onboarding sign-off", "admin", ["documents", "orientation"], 10, [], "All earlier stages complete."],
   ]);
   await tpl("offboarding", "Employee Offboarding (placeholder)", ["management", "mlo", "processor", "administration", "finance", "compliance", "it", "other"], [
-    ["revoke_access", "Revoke system and lender access", "it_admin", [], 1, [], "All recorded system access marked revoked."],
-    ["return_assets", "Recover company devices", "it_admin", [], 5, [], "Assigned devices returned or accounted for."],
-    ["final_hr", "Final HR close-out", "hr_admin", ["revoke_access", "return_assets"], 7, [], "Personnel file closed."],
+    ["revoke_access", "Revoke system and lender access", "admin", [], 1, [], "All recorded system access marked revoked."],
+    ["return_assets", "Recover company devices", "admin", [], 5, [], "Assigned devices returned or accounted for."],
+    ["final_hr", "Final HR close-out", "admin", ["revoke_access", "return_assets"], 7, [], "Personnel file closed."],
   ]);
   await db.query("insert into training_requirements (name, applies_to) values ('BSA/AML Training', '{mlo,processor}')");
 
   // A new MLO mid-onboarding, built the same way the application builds it.
   const newbie = await one(
-    `insert into employees (first_name, last_name, work_email, designation, department, job_category, manager_id, joining_date, employment_status, nmls_id)
-     values ('Parker','Sample-NewMLO',$1,'Mortgage Loan Originator','Sales','mlo',$2, current_date + 7,'pending_start','9000099') returning id, employee_code`,
+    `insert into employees (first_name, last_name, work_email, designation, department, job_category, manager_id, joining_date, employment_status, nmls_id, record_group)
+     values ('Parker','Sample-NewMLO',$1,'Mortgage Loan Originator','Sales','mlo',$2, current_date + 7,'pending_start','9000099','loan_officer') returning id, employee_code`,
     [`synthetic.newmlo@${DOMAIN}`, emp.ops_admin.id]);
   await db.query("insert into personnel_records (employee_id) values ($1)", [newbie.id]);
   const nf = await one("insert into folders (parent_id, name, path, access_module) values ($1,$2,$3,'personnel') returning id", [personnelRoot.id, newbie.employee_code, `${personnelRoot.path}/${newbie.employee_code}`]);
@@ -117,13 +122,13 @@ try {
   await db.query(`insert into company_licences (state, licence_type, licence_number, status, issued_on, renewal_due_on, owner_user_id) values
     ('TX','Synthetic Mortgage Company Licence','SYN-TX-0001','active', current_date - 300, current_date + 45, $1),
     ('FL','Synthetic Mortgage Broker Licence','SYN-FL-0002','active', current_date - 200, current_date + 210, $1),
-    ('GA','Synthetic Mortgage Broker Licence',null,'pending', null, null, null)`, [usr.compliance_admin]);
+    ('GA','Synthetic Mortgage Broker Licence',null,'pending', null, null, null)`, [usr.hr_admin]);
   await db.query(`insert into mlo_licences (employee_id, state, licence_number, status, sponsorship_status, issued_on, renewal_due_on) values
     ($1,'TX','SYN-MLO-1001','active','approved', current_date - 250, current_date + 30),
     ($1,'FL','SYN-MLO-1002','active','approved', current_date - 150, current_date + 200),
     ($2,'TX','SYN-MLO-2001','active','approved', current_date - 220, current_date + 150),
     ($3,'TX',null,'pending','requested', null, null)`, [emp.mlo.id, emp.mlo2.id, newbie.id]);
-  await db.query("insert into compliance_exceptions (title, description, severity, status, owner_user_id, due_on) values ('Synthetic example: quarterly licence review not yet recorded','Example exception for testing.','medium','open',$1, current_date + 14)", [usr.compliance_admin]);
+  await db.query("insert into compliance_exceptions (title, description, severity, status, owner_user_id, due_on) values ('Synthetic example: quarterly licence review not yet recorded','Example exception for testing.','medium','open',$1, current_date + 14)", [usr.hr_admin]);
 
   // ── Mortgage operations (no borrower information — labels only) ──
   const lender = async (n, c) => (await one("insert into lenders (name, channel) values ($1,$2) returning id", [n, c])).id;
@@ -144,28 +149,30 @@ try {
   // ── Security administration records ──
   await db.query(`insert into devices (asset_tag, device_type, platform, assigned_employee_id, status, management_status) values
     ('SYN-LT-001','laptop','macOS',$1,'in_use','not_verified'), ('SYN-LT-002','laptop','Windows',$2,'in_use','not_verified'), ('SYN-PH-001','phone','iOS',$1,'in_use','not_verified')`, [emp.mlo.id, emp.processor.id]);
-  await db.query("insert into security_exceptions (title, description, severity, status, owner_user_id, review_on) values ('Synthetic example: device management enrolment not verified','Example for testing.','medium','open',$1, current_date + 30)", [usr.it_admin]);
+  await db.query("insert into security_exceptions (title, description, severity, status, owner_user_id, review_on) values ('Synthetic example: device management enrolment not verified','Example for testing.','medium','open',$1, current_date + 30)", [usr.super_admin]);
   await db.query("insert into employee_system_access (employee_id, system_name, access_type, status, granted_on) values ($1,'ARIVE (synthetic record)','system','granted', current_date - 190), ($1,'Synthetic Wholesale Lender A portal','lender','granted', current_date - 180)", [emp.mlo.id]);
 
   // ── Wiki ──
-  const art = async (title, category, tags, status, body, owner) => {
+  const art = async (title, category, tags, status, body, owner, audience = "general") => {
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const a = await one(
-      `insert into wiki_articles (slug, title, category, tags, summary, body, status, owner_id, submitted_by, approved_by, published_at, last_reviewed_on, next_review_on)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+      `insert into wiki_articles (slug, title, category, tags, summary, body, status, owner_id, submitted_by, approved_by, published_at, last_reviewed_on, next_review_on, audience)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
       [slug, title, category, tags, "Synthetic placeholder article for development.", body, status, owner,
         status === "draft" ? null : owner, status === "published" ? usr.founder : null, status === "published" ? new Date() : null,
-        status === "published" ? new Date() : null, status === "published" ? new Date(Date.now() + 180 * 864e5) : null]);
+        status === "published" ? new Date() : null, status === "published" ? new Date(Date.now() + 180 * 864e5) : null, audience]);
     await db.query("insert into wiki_versions (article_id, version_no, title, body, status, edited_by, note) values ($1,1,$2,$3,$4,$5,'Seeded')", [a.id, title, body, status, owner]);
     return a.id;
   };
   const filler = (t) => `# ${t}\n\nThis is **synthetic placeholder content** used to demonstrate the knowledge hub. It is not Key2Nest policy.\n\n## How to use this page\n\n- Replace this text with the approved content.\n- Set an owner and a next review date.\n- Submit the article for approval.\n`;
   await art("Welcome to the K2N Wiki", "Company information", ["getting-started"], "published", filler("Welcome to the K2N Wiki"), usr.ops_admin);
-  await art("How to request system access", "Google Workspace", ["access", "getting-started"], "published", filler("How to request system access"), usr.it_admin);
+  await art("How to request system access", "Google Workspace", ["access", "getting-started"], "published", filler("How to request system access"), usr.super_admin);
   await art("MLO onboarding overview", "MLO onboarding", ["onboarding"], "published", filler("MLO onboarding overview"), usr.hr_admin);
-  await art("Reporting a security concern", "Cybersecurity", ["security"], "published", filler("Reporting a security concern"), usr.it_admin);
+  await art("Reporting a security concern", "Cybersecurity", ["security"], "published", filler("Reporting a security concern"), usr.super_admin);
+  await art("How do I get help with the portal", "Frequently asked questions", ["help", "getting-started"], "published", filler("How do I get help with the portal"), usr.ops_admin);
+  await art("Management guidance placeholder", "Company information", ["management"], "published", filler("Management guidance placeholder") + "\nMANAGEMENT-ONLY-MARKER: synthetic management-audience content.\n", usr.founder, "management");
   await art("Draft: Lender submission checklist", "Lender resources", ["lenders"], "draft", filler("Lender submission checklist") + "\nDRAFT-ONLY-MARKER: unpublished working notes.\n", usr.ops_admin);
-  await art("In review: Licence renewal procedure", "Licensing and compliance", ["licensing"], "in_review", filler("Licence renewal procedure"), usr.compliance_admin);
+  await art("In review: Licence renewal procedure", "Licensing and compliance", ["licensing"], "in_review", filler("Licence renewal procedure"), usr.hr_admin);
 
   // ── Announcements ──
   await db.query(`insert into announcements (title, body, audience, is_important, requires_ack, status, published_at, created_by, submitted_by, approved_by) values
@@ -194,16 +201,16 @@ try {
   };
   await doc("05_Business_Resources/Policies", "Synthetic Employee Handbook Placeholder", "Policy", "SYNTHETIC DOCUMENT — placeholder for the employee handbook. Not actual Key2Nest content.\n", usr.hr_admin);
   await doc("05_Business_Resources/Lender_Reference", "Synthetic Lender Contact Sheet", "Reference", "SYNTHETIC DOCUMENT — placeholder lender reference.\n", usr.ops_admin);
-  await doc("03_Finance_and_Accounting/MLO_Compensation", "Synthetic Compensation Summary", "Finance", "SYNTHETIC DOCUMENT — FINANCE-RESTRICTED-MARKER. Not actual financial data.\n", usr.finance_admin);
-  await doc("04_Compliance_and_Licensing/Licensing", "Synthetic Licence Certificate TX", "Licence", "SYNTHETIC DOCUMENT — placeholder licence certificate.\n", usr.compliance_admin);
+  await doc("03_Finance_and_Accounting/MLO_Compensation", "Synthetic Compensation Summary", "Finance", "SYNTHETIC DOCUMENT — FINANCE-RESTRICTED-MARKER. Not actual financial data.\n", usr.super_admin);
+  await doc("04_Compliance_and_Licensing/Licensing", "Synthetic Licence Certificate TX", "Licence", "SYNTHETIC DOCUMENT — placeholder licence certificate.\n", usr.hr_admin);
   const pd = await doc(`${personnelRoot.path}/${emp.mlo.employee_code}`, "Synthetic Signed Offer Letter", "Onboarding", "SYNTHETIC DOCUMENT — PERSONNEL-RESTRICTED-MARKER. Not an actual personnel record.\n", usr.hr_admin);
   await db.query("insert into document_links (document_id, entity_type, entity_id) values ($1,'employee',$2)", [pd, emp.mlo.id]);
 
   await db.query("insert into audit_log (actor_label, action, entity_type, summary) values ('seed script','seed','system','Loaded synthetic development dataset')");
   await db.query("commit");
   console.log("Synthetic dataset loaded. Sign-in addresses (development sign-in only):");
-  for (const [key] of people) console.log(`  synthetic.${key.replace("_", "")}@${DOMAIN}`);
-  console.log(`  synthetic.suspended@${DOMAIN} (suspended — must be refused)\n  synthetic.pending@${DOMAIN} (not approved — must be refused)`);
+  for (const [key] of people) console.log(`  synthetic.${key.replace("_", "")}@${DOMAIN}  ${PROFILE[key] ? "→ " + PROFILE[key] : "(pending, no approved profile — refused)"}`);
+  console.log(`  synthetic.suspended@${DOMAIN} (suspended — refused)\n  synthetic.pending@${DOMAIN} (not approved — refused)`);
 } catch (e) {
   await db.query("rollback").catch(() => {});
   console.error("Seed failed:", e.message);

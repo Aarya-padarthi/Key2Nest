@@ -13,18 +13,20 @@ export const articleInput = z.object({
   tags: z.array(z.string().trim().toLowerCase().min(1).max(30)).max(12).default([]),
   summary: zOptText(400),
   body: z.string().max(100_000).default(""),
+  /** Who may read the article once published. Unclassified content is never shown to readers. */
+  audience: z.enum(["unclassified", "general", "management"]).default("unclassified"),
   last_reviewed_on: zDate,
   next_review_on: zDate,
   note: zOptText(200),
 });
 
 export type Article = {
-  id: string; slug: string; title: string; category: string; tags: string[]; summary: string | null; body: string;
+  id: string; slug: string; title: string; category: string; tags: string[]; summary: string | null; body: string; audience: string;
   status: string; owner_id: string; owner_name: string | null; submitted_by: string | null; approved_by: string | null;
   published_at: string | null; last_reviewed_on: string | null; next_review_on: string | null; version: number; updated_at: string;
 };
 
-const SELECT = `select a.id, a.slug, a.title, a.category, a.tags, a.summary, a.body, a.status, a.owner_id, a.submitted_by, a.approved_by,
+const SELECT = `select a.id, a.slug, a.title, a.category, a.tags, a.summary, a.body, a.audience, a.status, a.owner_id, a.submitted_by, a.approved_by,
   a.published_at, a.last_reviewed_on::text, a.next_review_on::text, a.version, a.updated_at,
   (select display_name from user_directory u where u.id = a.owner_id) as owner_name from wiki_articles a`;
 
@@ -60,9 +62,9 @@ export async function createArticle(db: Db, user: SessionUser, raw: unknown) {
   if (!can(user, "wiki.create")) throw forbidden();
   const { note, ...input } = articleInput.parse(raw);
   const a = await one<{ id: string; slug: string }>(db,
-    `insert into wiki_articles (slug, title, category, tags, summary, body, last_reviewed_on, next_review_on, owner_id)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id, slug`,
-    [slugify(input.title), input.title, input.category, input.tags, input.summary, input.body, input.last_reviewed_on, input.next_review_on, user.id]);
+    `insert into wiki_articles (slug, title, category, tags, summary, body, last_reviewed_on, next_review_on, owner_id, audience)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id, slug`,
+    [slugify(input.title), input.title, input.category, input.tags, input.summary, input.body, input.last_reviewed_on, input.next_review_on, user.id, input.audience]);
   if (!a) throw forbidden();
   await snapshot(db, user, a.id, note ?? "Created");
   await audit(db, user, "create", "wiki_article", a.id, `Created draft article "${input.title}"`);
@@ -80,7 +82,7 @@ export async function updateArticle(db: Db, user: SessionUser, id: string, raw: 
   if (before.status === "archived") throw conflict("Archived articles cannot be edited.");
   const d = input as Record<string, unknown>;
   const cols = Object.keys(d).filter((c) => c in sent && d[c] !== undefined);
-  const contentChanged = ["title", "body", "summary", "category", "tags"].some((c) => cols.includes(c) && JSON.stringify(d[c]) !== JSON.stringify((before as Record<string, unknown>)[c]));
+  const contentChanged = ["title", "body", "summary", "category", "tags", "audience"].some((c) => cols.includes(c) && JSON.stringify(d[c]) !== JSON.stringify((before as Record<string, unknown>)[c]));
   const a = await one<{ slug: string; status: string }>(db,
     `update wiki_articles set ${cols.map((c, i) => `${c} = $${i + 3}`).concat([
       "version = version + 1", "updated_at = now()",
@@ -108,6 +110,9 @@ export async function articleAction(db: Db, user: SessionUser, id: string, input
   if (!before) throw notFound("Article");
   if (before.version !== input.version) throw stale();
   if (!(act.from as readonly string[]).includes(before.status)) throw conflict(`This article is ${before.status.replace("_", " ")} and cannot be changed this way.`);
+  if ((input.action === "approve" || input.action === "submit") && before.audience === "unclassified") {
+    throw conflict("Classify the audience (general or management) before this article can be submitted or published.");
+  }
   if (input.action === "approve" && before.submitted_by === user.id && (await secondPersonRequired(db))) {
     throw forbidden("Approval must come from someone other than the person who submitted the article.");
   }
@@ -122,10 +127,7 @@ export async function articleAction(db: Db, user: SessionUser, id: string, input
   await snapshot(db, user, id, input.action);
   await audit(db, user, `wiki.${input.action}`, "wiki_article", id, `Article "${before.title}" → ${act.to.replace("_", " ")}`);
   if (input.action === "submit") {
-    await db.query(
-      `insert into notifications (user_id, title, body, href)
-       select u.id, 'Article awaiting approval', $1, '/approvals' from user_directory u
-       where u.id <> $2 and exists (select 1 from role_permissions p where p.role = u.role and p.module = 'wiki' and p.action = 'approve')`, [before.title, user.id]);
+    await db.query("select notify_permission_holders('wiki','approve','Article awaiting approval',$1,'/approvals')", [before.title]);
   }
   return { slug: before.slug, status: act.to };
 }

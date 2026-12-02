@@ -145,7 +145,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; fon
 /* Tables */
 .table-tools { display: flex; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-bottom: 1px solid var(--hairline-soft); align-items: center; }
 .table-tools input[type="search"] { max-width: 280px; } .table-tools select { width: auto; max-width: 200px; }
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; position: relative; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { text-align: left; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold-deep); font-weight: 600; padding: 10px 14px; border-bottom: 1px solid var(--hairline); white-space: nowrap; background: var(--cream); }
 th button { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }

@@ -11,7 +11,7 @@ const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 
 type Row = {
   session_id: string; csrf_token: string; user_id: string; email: string; display_name: string;
-  role: string; employee_id: string | null; permissions: string[];
+  role: string; role_name: string; full_access: boolean; dashboard: SessionUser["dashboard"]; employee_id: string | null; permissions: string[];
 };
 
 /** Resolves the session on every request; account status and permissions always come from the database. */
@@ -21,7 +21,7 @@ export async function userFromToken(token: string | undefined): Promise<SessionU
   if (!r) return null;
   return {
     id: r.user_id, sessionId: r.session_id, csrf: r.csrf_token, email: r.email, name: r.display_name,
-    role: r.role, employeeId: r.employee_id, perms: r.permissions,
+    role: r.role, roleName: r.role_name, full: r.full_access, dashboard: r.dashboard, employeeId: r.employee_id, perms: r.permissions,
   };
 }
 

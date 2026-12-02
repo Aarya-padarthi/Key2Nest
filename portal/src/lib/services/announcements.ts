@@ -107,18 +107,11 @@ export async function announcementAction(db: Db, user: SessionUser, id: string, 
   if (!row) throw stale();
   await audit(db, user, `announcement.${input.action}`, "announcement", id, `Announcement "${a.title}" → ${to.replace("_", " ")}`);
   if (input.action === "submit") {
-    await db.query(
-      `insert into notifications (user_id, title, body, href) select u.id, 'Announcement awaiting approval', $1, '/approvals' from user_directory u
-       where u.id <> $2 and exists (select 1 from role_permissions p where p.role = u.role and p.module = 'announcements' and p.action = 'approve')`, [a.title, user.id]);
+    await db.query("select notify_permission_holders('announcements','approve','Announcement awaiting approval',$1,'/approvals')", [a.title]);
   }
   if (to === "published") {
     // In-app notifications plus the notification adapter (local test outbox in development — nothing is transmitted).
-    const recipients = await q<{ id: string }>(db,
-      `select u.id from user_directory u left join employees e on e.id = u.employee_id
-       where $1 = 'company' or e.department = $2`, [a.audience, a.audience_department]);
-    for (const r of recipients) {
-      await db.query("insert into notifications (user_id, title, body, href) values ($1,$2,$3,$4)", [r.id, `Announcement: ${a.title}`, null, `/announcements/${id}`]);
-    }
+    await db.query("select notify_audience($1,$2,$3,$4)", [a.audience, a.audience_department, `Announcement: ${a.title}`, `/announcements/${id}`]);
     const delivery = await queueNotification(db, { channel: "email", recipient: a.audience === "company" ? "all-staff (distribution list not configured)" : `${a.audience_department} department`, subject: a.title, body: a.body, sourceType: "announcement", sourceId: id });
     return { status: to, notification: delivery.ok ? "captured_in_test_outbox" : "failed", notification_error: delivery.error ?? null };
   }
