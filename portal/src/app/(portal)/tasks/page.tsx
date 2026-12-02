@@ -1,6 +1,7 @@
 import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listTasks } from "@/lib/services/tasks";
+import { MetricStrip, loadMetrics } from "@/components/metrics";
 import { PageHead, Denied, Tabs } from "@/components/page";
 import { DataTable, FormButton, type FieldDef } from "@/components/ui";
 
@@ -12,7 +13,7 @@ export default async function Tasks({ searchParams }: { searchParams: Search }) 
   const sp = await searchParams;
   const all = can(user, "tasks.view_all");
   const tab = first(sp.tab) === "all" && all ? "all" : "mine";
-  const [rows, l] = await run(async (db) => [await listTasks(db, user, tab), await lookups(db)] as const);
+  const [rows, l, metrics] = await run(async (db) => [await listTasks(db, user, tab), await lookups(db), await loadMetrics(db, user, "tasks")] as const);
   const fields: FieldDef[] = [
     { name: "title", label: "Title", required: true, wide: true },
     { name: "description", label: "Description", type: "textarea" },
@@ -28,6 +29,7 @@ export default async function Tasks({ searchParams }: { searchParams: Search }) 
     <>
       <PageHead title="Tasks" description="Assignments for you and your team. Workflow tasks are generated automatically — there is no separate tracker to maintain."
         actions={can(user, "tasks.create") && <FormButton label="New task" variant="primary" defaultOpen={first(sp.new) === "1"} spec={{ title: "New task", fields, url: "/api/tasks", success: "Task created.", intro: all ? undefined : "The task will be assigned to you." }} initial={{ priority: "normal", ...(all ? { assignee_user_id: user.id } : {}) }} />} />
+      <div style={{ marginBottom: 16 }}><MetricStrip metrics={metrics} label="Task overview" /></div>
       {all && <Tabs base="/tasks" current={tab} tabs={[{ key: "mine", label: "My tasks & team" }, { key: "all", label: "All tasks" }]} />}
       <DataTable rows={rows.map((r) => ({ ...r, flag: r.is_escalated ? "escalated" : r.is_overdue ? "overdue" : r.blocked_by ? "waiting" : "" }))}
         columns={[

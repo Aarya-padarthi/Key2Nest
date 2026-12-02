@@ -99,7 +99,6 @@ console.log("\nUI flows");
 const stamp = Date.now().toString(36);
 {
   const { ctx, page } = await session("hradmin", { deviceScaleFactor: 2 });
-  await page.screenshot({ path: `${SHOTS}/02-dashboard-admin.png` });
   // global search
   await page.fill('input[aria-label="Search the portal"]', "Harper");
   await page.waitForSelector(".search .pop a");
@@ -167,6 +166,19 @@ const stamp = Date.now().toString(36);
   await frame.locator("body").waitFor();
   if (!(await frame.locator("body").innerText()).includes("Synthetic browser upload")) note("document preview does not show the uploaded content");
   ok("document uploaded through the form and previewed");
+  // individual document access: deny one Loan Officer, see it listed, remove it
+  await page.click("text=Add person");
+  await page.selectOption("#f-user_id", { label: "Indigo Sample-MLO" });
+  await page.selectOption("#f-effect", "deny");
+  await page.fill("#f-reason", "Browser test: individual denial");
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForSelector("[role=dialog]", { state: "detached" });
+  await page.waitForFunction(() => /deny\s+Indigo Sample-MLO/i.test(document.querySelector("#access").innerText));
+  await page.locator("#access").screenshot({ path: `${SHOTS}/14-document-access.png` });
+  await page.locator("#access li", { hasText: "Indigo" }).getByRole("button", { name: "Remove" }).click();
+  await page.click("[role=dialog] >> text=Confirm");
+  await page.waitForFunction(() => !/Indigo/.test(document.querySelector("#access").innerText));
+  ok("individual document access entry added and removed");
   await page.screenshot({ path: `${SHOTS}/05-document.png` });
   // logout
   await page.click('button[aria-label^="Account menu"]');
@@ -289,11 +301,20 @@ const stamp = Date.now().toString(36);
   ok("mobile: pages fit the viewport, drawer navigation and forms work");
   await ctx.close();
 }
-{
-  const { ctx, page } = await session("founder", { deviceScaleFactor: 2 });
-  await page.screenshot({ path: `${SHOTS}/10-dashboard-management.png`, fullPage: true });
+// ── 5. The four approved profiles: Home and one characteristic page each ──
+for (const [role, label, extra] of [["superadmin", "super-admin", "/admin?tab=profiles"], ["founder", "founder", "/finance"], ["opsadmin", "admin", "/employees"], ["mlo", "loan-officer", "/employees"]]) {
+  const { ctx, page } = await session(role, { deviceScaleFactor: 2 });
+  await settled(page);
+  const text = await page.locator("main").innerText();
+  if (!/Welcome,/.test(text) || !/What you can do here/.test(text)) note(`[${role}] Home does not introduce the portal`);
+  if (/Active employees|Renewals due|Open reconciliation|Stages awaiting action/.test(text)) note(`[${role}] Home still shows departmental statistics`);
+  await page.screenshot({ path: `${SHOTS}/home-${label}.png`, fullPage: true });
+  await page.goto(BASE + extra);
+  await settled(page);
+  await page.screenshot({ path: `${SHOTS}/page-${label}.png` });
   await ctx.close();
 }
+ok("Home introduces the portal for all four profiles, with no departmental statistics");
 
 await browser.close();
 writeFileSync(`${SHOTS}/result.json`, JSON.stringify({ problems }, null, 2));

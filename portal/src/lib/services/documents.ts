@@ -14,6 +14,7 @@ export type Doc = {
   id: string; folder_id: string; folder_path: string; title: string; category: string | null; description: string | null;
   storage_provider: string; current_version: number; version: number; created_at: string; updated_at: string; archived_at: string | null;
   file_name: string; mime_type: string; size_bytes: number; uploaded_at: string; uploaded_by_name: string | null; pending_archive: boolean;
+  restricted: boolean; folder_visible: boolean;
 };
 
 /** Only folders the caller may open are returned (database policy: documents.view AND the owning module). */
@@ -24,11 +25,11 @@ export async function listFolders(db: Db) {
      from folders f order by f.path`);
 }
 
-const DOC = `select d.id, d.folder_id, f.path as folder_path, d.title, d.category, d.description, d.storage_provider, d.current_version,
+const DOC = `select d.id, d.folder_id, doc_folder_path(d.id) as folder_path, d.restricted, (f.id is not null) as folder_visible, d.title, d.category, d.description, d.storage_provider, d.current_version,
   d.version, d.created_at, d.updated_at, d.archived_at, v.file_name, v.mime_type, v.size_bytes::int, v.uploaded_at,
   (select display_name from user_directory u where u.id = v.uploaded_by) as uploaded_by_name,
   exists (select 1 from archive_requests r where r.document_id = d.id and r.status = 'pending') as pending_archive
-  from documents d join folders f on f.id = d.folder_id
+  from documents d left join folders f on f.id = d.folder_id
   join document_versions v on v.document_id = d.id and v.version_no = d.current_version`;
 
 export async function listDocuments(db: Db, opts: { folderId?: string; search?: string; entity?: { type: string; id: string } } = {}) {
@@ -55,7 +56,13 @@ export async function getDocument(db: Db, id: string) {
          when 'wiki_article' then (select a.title from wiki_articles a where a.id = l.entity_id)
          when 'announcement' then (select a.title from announcements a where a.id = l.entity_id) end as label
      from document_links l where l.document_id = $1`, [id]);
-  return { doc: d, versions, links };
+  // Individual access entries are shown only to those who administer this document.
+  const access = await q<{ user_id: string; effect: string; reason: string | null; created_at: string; user_name: string | null; by_name: string | null }>(db,
+    `select a.user_id, a.effect, a.reason, a.created_at, (select display_name from user_directory u where u.id = a.user_id) as user_name,
+       (select display_name from user_directory u where u.id = a.created_by) as by_name
+     from document_access a where a.document_id = $1 and app_doc_manageable(a.document_id) order by a.created_at`, [id]);
+  const manageable = Boolean((await one<{ ok: boolean }>(db, "select app_doc_manageable($1) as ok", [id]))?.ok);
+  return { doc: d, versions, links, access, manageable };
 }
 
 async function validateFile(db: Db, file: File) {
@@ -69,7 +76,8 @@ async function validateFile(db: Db, file: File) {
   return { data, fileName: file.name.replace(/[^\w.\- ()]/g, "_").slice(0, 150), mimeType: file.type };
 }
 
-const metaInput = z.object({ title: zText(160), category: zOptText(80), description: zOptText(1000), folder_id: z.uuid() });
+const zFlag = z.union([z.boolean(), z.literal("true"), z.literal("false"), z.literal(""), z.null()]).optional().transform((v) => (v === undefined || v === null || v === "" ? undefined : v === true || v === "true"));
+const metaInput = z.object({ title: zText(160), category: zOptText(80), description: zOptText(1000), folder_id: z.uuid(), restricted: zFlag });
 
 /**
  * Upload order: validate → authorise → write to storage → record in the database. If the
@@ -77,7 +85,7 @@ const metaInput = z.object({ title: zText(160), category: zOptText(80), descript
  */
 export async function uploadDocument(db: Db, user: SessionUser, form: FormData) {
   if (!can(user, "documents.create")) throw forbidden();
-  const meta = metaInput.parse({ title: form.get("title"), category: form.get("category"), description: form.get("description"), folder_id: form.get("folder_id") });
+  const meta = metaInput.parse({ title: form.get("title"), category: form.get("category"), description: form.get("description"), folder_id: form.get("folder_id"), restricted: form.get("restricted") });
   const folder = await one<{ id: string; path: string }>(db, "select id, path from folders where id = $1", [meta.folder_id]);
   if (!folder) throw forbidden("You do not have access to this folder.");
   const dup = await one(db, "select 1 from documents where folder_id = $1 and lower(title) = lower($2) and archived_at is null", [folder.id, meta.title]);
@@ -88,8 +96,8 @@ export async function uploadDocument(db: Db, user: SessionUser, form: FormData) 
   const ref = await storage.put(file.data, { fileName: file.fileName, mimeType: file.mimeType, folderPath: folder.path });
   try {
     const doc = await one<{ id: string }>(db,
-      "insert into documents (folder_id, title, category, description, storage_provider, created_by) values ($1,$2,$3,$4,$5,$6) returning id",
-      [folder.id, meta.title, meta.category, meta.description, storage.provider, user.id]);
+      "insert into documents (folder_id, title, category, description, storage_provider, created_by, restricted) values ($1,$2,$3,$4,$5,$6,$7) returning id",
+      [folder.id, meta.title, meta.category, meta.description, storage.provider, user.id, meta.restricted ?? false]);
     if (!doc) throw forbidden();
     await db.query(
       "insert into document_versions (document_id, version_no, storage_ref, file_name, mime_type, size_bytes, sha256, uploaded_by) values ($1,1,$2,$3,$4,$5,$6,$7)",
@@ -136,6 +144,8 @@ export async function updateDocument(db: Db, user: SessionUser, id: string, raw:
   if (before.version !== version) throw stale();
   const d = input as Record<string, unknown>;
   const cols = Object.keys(d).filter((c) => d[c] !== undefined);
+  // Lifting a restriction widens the audience to everyone with folder access, so it needs documents.manage.
+  if (d.restricted === false && before.restricted === true && !can(user, "documents.manage")) throw forbidden("Only a document manager can remove a restriction.");
   if (!cols.length) return { id };
   const after = await one<Record<string, unknown>>(db,
     `update documents set ${cols.map((c, i) => `${c} = $${i + 3}`).join(", ")}, version = version + 1, updated_at = now() where id = $1 and version = $2 returning *`,
@@ -206,4 +216,36 @@ export async function decideArchive(db: Db, user: SessionUser, requestId: string
     if (!done.rowCount) throw forbidden("You do not have access to archive this document. Nothing was changed.");
   }
   await audit(db, user, approve ? "document.archive" : "document.archive_rejected", "document", r.document_id, approve ? "Archived document (request approved)" : "Archive request rejected");
+}
+
+// ───────── Individual document authorisation ─────────
+const accessInput = z.object({ user_id: z.uuid(), effect: z.enum(["grant", "deny"]), reason: z.string().trim().min(3, "Give a reason").max(300) });
+
+/**
+ * Grants or denies one person access to one document, on top of the folder rules. A denial
+ * always wins. The administrator must be able to see the document and its folder themselves.
+ */
+export async function setDocumentAccess(db: Db, user: SessionUser, id: string, raw: unknown) {
+  if (!can(user, "documents.manage")) throw forbidden();
+  const i = accessInput.parse(raw);
+  const doc = await one<{ title: string; ok: boolean }>(db, "select title, app_doc_manageable(id) as ok from documents where id = $1 and archived_at is null", [id]);
+  if (!doc) throw notFound("Document");
+  if (!doc.ok) throw forbidden("You can only manage access to documents in folders you can open.");
+  const target = await one<{ display_name: string }>(db, "select display_name from user_directory where id = $1", [i.user_id]);
+  if (!target) throw invalid("Person not found.", { user_id: "Choose a portal user you administer." });
+  await db.query("delete from document_access where document_id = $1 and user_id = $2", [id, i.user_id]);
+  await db.query("insert into document_access (document_id, user_id, effect, reason, created_by) values ($1,$2,$3,$4,$5)", [id, i.user_id, i.effect, i.reason, user.id]);
+  await audit(db, user, i.effect === "grant" ? "document.access_granted" : "document.access_denied", "document", id,
+    `${i.effect === "grant" ? "Granted" : "Denied"} ${target.display_name} individual access to "${doc.title}"`, { user_id: i.user_id, effect: i.effect, reason: i.reason });
+}
+
+export async function removeDocumentAccess(db: Db, user: SessionUser, id: string, raw: unknown) {
+  if (!can(user, "documents.manage")) throw forbidden();
+  const i = accessInput.pick({ user_id: true }).parse(raw);
+  const doc = await one<{ title: string; ok: boolean }>(db, "select title, app_doc_manageable(id) as ok from documents where id = $1", [id]);
+  if (!doc) throw notFound("Document");
+  if (!doc.ok) throw forbidden("You can only manage access to documents in folders you can open.");
+  const gone = await db.query("delete from document_access where document_id = $1 and user_id = $2", [id, i.user_id]);
+  if (!gone.rowCount) throw notFound("Access entry");
+  await audit(db, user, "document.access_removed", "document", id, `Removed an individual access entry on "${doc.title}"`, { user_id: i.user_id });
 }

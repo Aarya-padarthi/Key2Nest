@@ -26,7 +26,7 @@ remaining synthetic accounts (`itadmin`, `employee`, `suspended`, `pending`, …
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Production build, then 137 API/database tests against the built app on a throw-away database |
+| `npm test` | Production build, then 148 API/database tests against the built app on a throw-away database |
 | `npm run test:e2e` | Browser checks against a running `npm run dev` (needs Playwright on the machine) |
 | `npm run typecheck` / `npm run lint` / `npm run build` | Static checks and production build |
 | `npm run db:migrate` | Apply new migrations only · `npm run db:reset` rebuilds a **local** database (refuses non-local hosts) |
@@ -85,17 +85,18 @@ data: new profiles are created under **Administration → Users & Security Profi
 | Module | Super Admin | Partner / Founder | Admin | Loan Officer |
 |---|---|---|---|---|
 | Employee records it may **view** | all | Founders, Admins, LOs, staff (professional fields) | Admins, LOs, staff | own record only |
-| Employee records it may **edit** | all | none | LOs, staff | none |
+| Employee records it may **edit** | all | none | LOs, staff (Admins only with delegated `employees.manage`) | none |
 | Employee directory | all | v | v c e ar x | v (own) |
-| Confidential personnel *(protected)* | all | | *(individual grant only)* | own |
+| Confidential personnel *(protected)* | all | *(individual grant only)* | *(individual grant only)* | own |
 | Onboarding / offboarding | all | | v e m | own |
 | Compliance, licensing, training | all | v | v c e ar x m | own |
 | K2N Wiki | all | v va ap | v va c e | v (general audience) |
-| Documents | all | v ar (approve archive) | v c e | v (general folders) |
+| Documents | all | v ar (approve archive) | v c e m (manage individual access) | v (general folders + documents shared individually) |
 | Announcements | all | v c ap | v c e | v |
 | Tasks | all | v c e (own) | v va c e | v c e (own) |
-| Mortgage operations | all | v va | | v c e (assigned) |
-| Finance *(protected)* | all | | | |
+| Mortgage operations | all | v va | *(configurable: assign mortgage permissions)* | v c e (assigned) |
+| Finance — management summary, reconciliation *(protected)* | all | v | | |
+| Finance — individual compensation (`view_all`, *protected*) | all | *(individual grant only)* | | |
 | Users & security profiles *(protected)* | all | | v e (delegated: Loan Officer accounts) | |
 | System configuration, audit, cybersecurity *(protected)* | all | | | |
 
@@ -113,6 +114,16 @@ Delegation limits (enforced by database policies and triggers as well as handler
 - The last active Super Admin cannot be removed, demoted, deactivated or restricted.
 - New employees get no portal account; new accounts start **pending**; new profiles start **inactive** with no permissions.
 
+Individual document authorisation (migration 005) sits on top of folder rules, in this order:
+Super Admin → explicit **deny** for a person → explicit **grant** for a person (read-only, folder stays
+hidden) → **restricted** flag (uploader, document managers and named people only) → folder rules.
+It is enforced by the `documents` table policy, so URLs, previews, downloads, version downloads,
+lists and search all follow it.
+
+Home introduces the portal and shows only the signed-in person's own tasks, announcements and
+training. Operational figures appear on each module's own page (`/api/metrics/<module>`), computed
+under the viewer's permissions and record scope.
+
 Content classification: wiki articles carry an audience (`unclassified` → not publishable,
 `general`, `management`); documents follow their folder's owning module; announcements are
 company-wide or per department.
@@ -122,7 +133,7 @@ company-wide or per department.
 ```bash
 git pull
 npm install
-npm run db:migrate      # applies 004_security_profiles.sql only; do NOT run db:reset
+npm run db:migrate      # applies only the migrations not yet applied (004, 005); do NOT run db:reset
 ```
 
 Then restart `npx next dev -H 127.0.0.1 -p 3000`. Everyone is signed out once. Accounts after the
@@ -149,7 +160,7 @@ legacy profiles and are refused at sign-in until a Super Admin assigns a profile
 
 ## 6. Verification evidence (CONFIRMED on 2026-12-01 in the build environment)
 
-`npm test` → 137/137 passing against the production build, on a fresh database and again on a
+`npm test` → 148/148 passing against the production build, on a fresh database and again on a
 database upgraded from the baseline (`K2N_TEST_FROM_BASELINE=1`); `tests/security.test.ts` holds the
 security-profile authorization tests; `npm run test:e2e` → all checks passing;
 `tsc --noEmit`, `eslint .` and `next build` clean.
@@ -177,7 +188,7 @@ security-profile authorization tests; `npm run test:e2e` → all checks passing;
 | 19 | Audit history | PASS (append-only at database level) | `workflow.test.ts` |
 | 20 | No synthetic auth bypass in production build | PASS | `build.test.ts` AC20 |
 | 21 | No credentials in source or client payloads | PASS (pattern scan of source and browser bundles) | `build.test.ts` AC21 |
-| 22 | Automated tests pass | PASS | 137/137 |
+| 22 | Automated tests pass | PASS | 148/148 |
 | 23 | Type check, lint, production build | PASS | |
 | 24 | Desktop and mobile usable | PASS (1440px and iPhone 13 emulation, Chromium only) | e2e |
 | 25 | All navigation and action controls work | PARTIAL — every nav link, tab and first detail page for all four profiles (six accounts), plus the main create/edit/approve/upload flows, were exercised in a browser; not every button on every page was clicked | e2e |
@@ -219,7 +230,7 @@ security-profile authorization tests; `npm run test:e2e` → all checks passing;
 
 ## 10. Open business decisions
 
-1. Confirm the per-module details of the four-profile matrix in §4 where the requirements were silent: Partner / Founder currently has **no finance access** and read-only licensing/training; Admin has no mortgage access.
+1. Confirm the per-module details of the four-profile matrix in §4 where the requirements were silent (e.g. Founder licensing/training is read-only). Note: the management finance summary shows totals per status, type and period; with very few records a total can equal one person's amount.
 2. Provide the MLO onboarding SOP so placeholder stages can be replaced.
 3. Which roles require BSA/AML and other training; licence renewal rules per state.
 4. Which record group non-LO staff belong to (`staff` today) and whether Admins may edit other Admins' records (currently no).

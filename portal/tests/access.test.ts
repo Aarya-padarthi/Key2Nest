@@ -1,10 +1,10 @@
 import { describe, expect, it, beforeAll } from "vitest";
-import { admin, anon, asUser, client, empId, login, loginAs, mail, row, userId, BASE, type Client } from "./helpers";
+import { admin, anon, asUser, client, empId, login, loginAs, makeLoanOfficer, mail, row, userId, BASE, type Client } from "./helpers";
 
 // Personas: Super Admin, Partner / Founder, two Admins (ops, hr) and two Loan Officers (emp = LO 2, mlo = LO 1).
-let founder: Client, superAdmin: Client, it_: Client, ops: Client, hr: Client, fin: Client, mlo2: Client, proc: Client, emp: Client, ro: Client;
+let founder: Client, superAdmin: Client, it_: Client, ops: Client, hr: Client, fin: Client, mlo2: Client, proc: Client, emp: Client;
 beforeAll(async () => {
-  [founder, superAdmin, it_, ops, hr, fin, mlo2, proc, emp, ro] = await Promise.all(
+  [founder, superAdmin, it_, ops, hr, fin, mlo2, proc, emp] = await Promise.all(
     ["founder", "superadmin", "opsadmin", "opsadmin", "hradmin", "superadmin", "mlo2", "mlo", "mlo2", "mlo2"].map(login));
 });
 
@@ -214,9 +214,10 @@ describe("AC8 — Admins and restricted financial information", () => {
   });
   it("grants access only when a super administrator explicitly adds the permission, and removes it again", async () => {
     expect((await superAdmin.send("POST", "/api/access/profiles/admin/permissions", { module: "finance", action: "view", granted: true })).status).toBe(200);
-    expect((await ops.get("/api/r/compensation_records")).status).toBe(200);
+    expect((await ops.get("/api/finance/summary")).status).toBe(200); // management-level information only
+    expect((await ops.get("/api/r/compensation_records")).status).toBe(403); // individual records need separate authorisation
     expect((await superAdmin.send("POST", "/api/access/profiles/admin/permissions", { module: "finance", action: "view", granted: false })).status).toBe(200);
-    expect((await ops.get("/api/r/compensation_records")).status).toBe(403);
+    expect((await ops.get("/api/finance/summary")).status).toBe(403);
     const log = await row<{ n: number }>("select count(*)::int as n from audit_log where action in ('profile.permission_granted','profile.permission_revoked') and entity_id = 'admin'");
     expect(log.n).toBe(2);
   });
@@ -228,8 +229,9 @@ describe("AC8 — Admins and restricted financial information", () => {
 describe("Sensitive endpoints are rate limited", () => {
   it("throttles repeated correction requests", async () => {
     const article = await row<{ id: string }>("select id from wiki_articles where status = 'published' limit 1");
+    const probe = (await makeLoanOfficer(hr)).client; // its own account, so other tests are not throttled
     let limited = 0;
-    for (let i = 0; i < 23; i++) if ((await ro.send("POST", `/api/wiki/${article.id}/feedback`, { body: `rate limit probe ${i}` })).status === 429) limited++;
+    for (let i = 0; i < 23; i++) if ((await probe.send("POST", `/api/wiki/${article.id}/feedback`, { body: `rate limit probe ${i}` })).status === 429) limited++;
     expect(limited).toBeGreaterThan(0);
   });
 });

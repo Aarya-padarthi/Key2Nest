@@ -48,6 +48,7 @@ export default async function Documents({ searchParams }: { searchParams: Search
                 { name: "title", label: "Title", required: true }, { name: "category", label: "Category" },
                 { name: "description", label: "Description", type: "textarea" },
                 { name: "file", label: "File", type: "file", required: true, wide: true, help: "PDF, PNG, JPG, TXT, CSV, DOCX or XLSX. Synthetic/test files only in development." },
+                { name: "restricted", label: "Restricted document", type: "checkbox", wide: true, help: "visible only to you, document managers and people you name individually" },
               ] }} initial={{ folder_id: folderId ?? "" }} />
         )} />
       <div className="notice info" style={{ marginBottom: 14 }}>
@@ -66,9 +67,9 @@ export default async function Documents({ searchParams }: { searchParams: Search
             {(term || folderId) && <Link href="/documents" className="small">Show all</Link>}
           </form>
           <h2>{term ? `Results for “${term}”` : folder ? folder.path.replaceAll("/", " / ") : "All accessible documents"}</h2>
-          <DataTable rows={docs}
+          <DataTable rows={docs.map((x) => ({ ...x, access: !x.folder_visible ? "shared with you" : x.restricted ? "restricted" : "" }))}
             columns={[
-              { key: "title", label: "Title", href: "/documents/{id}" }, { key: "category", label: "Category", hideSm: true },
+              { key: "title", label: "Title", href: "/documents/{id}" }, { key: "access", label: "Access", type: "badge", hideSm: true }, { key: "category", label: "Category", hideSm: true },
               { key: "folder_path", label: "Folder", hideSm: true }, { key: "current_version", label: "Version" },
               { key: "uploaded_by_name", label: "Uploaded by", hideSm: true }, { key: "uploaded_at", label: "Updated", type: "datetime" },
             ]}

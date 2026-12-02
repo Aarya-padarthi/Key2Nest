@@ -2,6 +2,7 @@ import { pageCtx, lookups, first, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listEmployees } from "@/lib/services/employees";
 import { employeeFields } from "@/lib/forms";
+import { MetricStrip, loadMetrics } from "@/components/metrics";
 import { PageHead, Denied } from "@/components/page";
 import { DataTable, FormButton } from "@/components/ui";
 
@@ -11,7 +12,7 @@ export default async function Employees({ searchParams }: { searchParams: Search
   const { user, run } = await pageCtx();
   if (!can(user, "employees.view")) return <Denied what="the employee directory" />;
   const sp = await searchParams;
-  const [rows, l] = await run(async (db) => [await listEmployees(db), await lookups(db)] as const);
+  const [rows, l, metrics] = await run(async (db) => [await listEmployees(db), await lookups(db), await loadMetrics(db, user, "people")] as const);
   const manage = can(user, "employees.edit");
   return (
     <>
@@ -22,6 +23,8 @@ export default async function Employees({ searchParams }: { searchParams: Search
               intro: "Enter the employee once. A permanent Employee ID is generated and dependent records are created for you." }}
             initial={{ employment_status: "pending_start" }} />
         )} />
+      <div className="stack">
+      <MetricStrip metrics={metrics} label="People overview" />
       <DataTable
         rows={rows.map((r) => ({ ...r, name: `${r.first_name} ${r.last_name}` }))}
         columns={[
@@ -38,6 +41,7 @@ export default async function Employees({ searchParams }: { searchParams: Search
         filters={[{ key: "department", label: "Departments" }, { key: "employment_status", label: "Statuses" }]}
         exportHref={can(user, "employees.export") ? "/api/export/employees" : undefined}
         empty="Add the first employee to get started." />
+      </div>
     </>
   );
 }

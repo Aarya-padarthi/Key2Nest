@@ -13,7 +13,7 @@ const EXPORTS: Record<string, { perm: Perm; columns: string[]; rows: (c: Paramet
   company_licences: { perm: "compliance.export", columns: ["state", "licence_type", "licence_number", "status", "issued_on", "renewal_due_on", "owner_name"], rows: ({ db }) => listResource(db, "company_licences") },
   mlo_licences: { perm: "compliance.export", columns: ["employee_code", "employee_name", "state", "licence_type", "licence_number", "status", "sponsorship_status", "issued_on", "renewal_due_on"], rows: ({ db }) => listResource(db, "mlo_licences") },
   training_records: { perm: "compliance.export", columns: ["employee_code", "employee_name", "name", "status", "due_on", "completed_on", "expires_on"], rows: ({ db }) => listResource(db, "training_records") },
-  compensation_records: { perm: "finance.export", columns: ["employee_code", "employee_name", "record_type", "period", "amount_cents", "payment_status", "loan_code"], rows: ({ db }) => listResource(db, "compensation_records") },
+  compensation_records: { perm: "finance.export", columns: ["employee_code", "employee_name", "record_type", "period", "amount_cents", "payment_status", "loan_code"], rows: ({ db, user }) => { if (!can(user, "finance.view_all")) throw forbidden(); return listResource(db, "compensation_records"); } },
   tasks: { perm: "tasks.view_all", columns: ["title", "assignee_name", "priority", "status", "due_date", "employee_name", "module"], rows: ({ db, user }) => listTasks(db, user, "all") as Promise<Rows> },
   audit: { perm: "audit.export", columns: ["at", "actor_label", "action", "entity_type", "entity_id", "summary"], rows: ({ db }) => listAudit(db, { limit: 5000 }) as Promise<Rows> },
 };

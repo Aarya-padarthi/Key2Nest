@@ -137,6 +137,9 @@ export async function updateEmployee(db: Db, user: SessionUser, id: string, raw:
   const cols = Object.keys(input).filter((c) => c in rest && input[c] !== undefined);
   const before = await one<EmployeeRow>(db, "select *, joining_date::text as joining_date from employees where id = $1 and archived_at is null", [id]);
   if (!before) throw notFound("Employee");
+  // Viewing a record does not imply editing it (e.g. an Admin viewing another Admin's profile).
+  const editable = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [before.record_group]);
+  if (!editable?.ok) throw forbidden("You can view this record but are not authorised to edit it.");
   if (before.version !== version) throw stale();
   if (["offboarding", "inactive"].includes(before.employment_status) && cols.includes("employment_status")) {
     throw conflict("Employment status is controlled by the offboarding workflow for this employee.");

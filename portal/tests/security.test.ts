@@ -224,8 +224,10 @@ describe("Loan Officer — strict individual isolation (two distinct LO accounts
     for (const p of ["/api/export/employees", "/api/export/tasks", "/api/export/mlo_licences", "/api/export/audit", "/api/access/users", "/api/access/profiles", "/api/admin/workflows"]) expect((await lo1.get(p)).status, p).toBe(403);
     const dash = (await lo1.get("/api/dashboard")).data;
     expect(dash.kind).toBe("employee"); // personal workspace
-    expect(dash.sections.map((s: any) => s.title)).toEqual(["My pipeline"]); // no people, licensing or finance aggregates
-    expect(dash.missing).toEqual([]);
+    expect(Object.keys(dash).sort()).toEqual(["approvals", "kind", "me", "myTasks", "training"]); // nothing departmental
+    for (const m of ["people", "onboarding", "compliance", "finance", "security"]) expect((await lo1.get(`/api/metrics/${m}`)).status, m).toBe(403);
+    const own = await row<{ n: number }>("select count(*)::int as n from leads where archived_at is null and status in ('new','contacted','qualified') and assigned_mlo_id = $1", [E.lo1]);
+    expect((await lo1.get("/api/metrics/mortgage")).data.find((m: any) => m.label === "Open leads").value).toBe(own.n); // own pipeline only
   });
   it("is denied company-wide finance, management information, user administration and configuration", async () => {
     for (const p of ["/api/r/compensation_records", "/api/r/reconciliation_items", "/api/r/company_licences", "/api/r/compliance_exceptions", "/api/r/devices", "/api/admin/audit", "/api/access/users"]) expect((await lo1.get(p)).status, p).toBe(403);
@@ -242,7 +244,7 @@ describe("Loan Officer — strict individual isolation (two distinct LO accounts
     expect((await count("select distinct employee_id from training_records")).every((r) => r.employee_id === E.lo2)).toBe(true);
     expect((await count("select distinct assigned_mlo_id from leads")).map((r) => r.assigned_mlo_id)).toEqual([E.lo2]);
     expect((await count("select distinct assigned_mlo_id from loans")).map((r) => r.assigned_mlo_id)).toEqual([E.lo2]);
-    for (const t of ["onboarding_stages", "onboarding_instances", "compensation_records", "reconciliation_items", "company_licences", "audit_log", "user_permission_overrides", "employee_system_access", "devices", "outbox", "integrations"]) {
+    for (const t of ["onboarding_stages", "onboarding_instances", "compensation_records", "reconciliation_items", "company_licences", "audit_log", "user_permission_overrides", "employee_system_access", "devices", "outbox", "integrations", "document_access"]) {
       expect((await count(`select 1 from ${t}`)).length, t).toBe(0);
     }
     expect((await count("select key from roles")).map((r) => r.key)).toEqual(["loan_officer"]);
@@ -402,8 +404,8 @@ describe("Individual permission overrides and effective permission resolution", 
   it("resolves the approved profiles to exactly their configured permissions", async () => {
     expect(await perms(sa, lo.userId)).toEqual(["announcements.view", "documents.view", "employees.view", "mortgage.create", "mortgage.edit", "mortgage.view", "tasks.create", "tasks.edit", "tasks.view", "wiki.view"]);
     const f = await perms(sa, founder.userId);
-    for (const p of ["employees.view", "wiki.approve", "announcements.approve", "mortgage.view_all", "compliance.view"]) expect(f).toContain(p);
-    for (const p of ["personnel.view", "finance.view", "access.view", "access.edit", "access.manage", "admin.manage", "audit.view", "employees.edit", "employees.create"]) expect(f).not.toContain(p);
+    for (const p of ["employees.view", "wiki.approve", "announcements.approve", "mortgage.view_all", "compliance.view", "finance.view"]) expect(f).toContain(p);
+    for (const p of ["personnel.view", "finance.view_all", "finance.export", "employees.manage", "access.view", "access.edit", "access.manage", "admin.manage", "audit.view", "employees.edit", "employees.create"]) expect(f).not.toContain(p);
     const a = await perms(sa, adminA.userId);
     for (const p of ["employees.create", "employees.edit", "onboarding.manage", "compliance.manage", "documents.edit", "access.view", "access.edit"]) expect(a).toContain(p);
     for (const p of ["personnel.view", "finance.view", "access.manage", "admin.manage", "audit.view", "mortgage.view", "security.view"]) expect(a).not.toContain(p);
@@ -478,7 +480,7 @@ describe("Unauthorized assignment and privilege escalation", () => {
   });
   it("an Admin cannot grant permissions beyond delegated authority, or change their own", async () => {
     const o = (c: Client, uid: string, module: string, action: string, effect = "grant") => c.send("POST", `/api/access/users/${uid}/overrides`, { module, action, effect, reason: "probe" });
-    for (const [m, a] of [["finance", "view"], ["personnel", "view"], ["access", "manage"], ["access", "edit"], ["admin", "manage"], ["audit", "view"], ["mortgage", "view_all"], ["wiki", "approve"]]) {
+    for (const [m, a] of [["finance", "view"], ["personnel", "view"], ["access", "manage"], ["access", "edit"], ["admin", "manage"], ["audit", "view"], ["mortgage", "view_all"], ["wiki", "approve"], ["employees", "manage"], ["finance", "view_all"]]) {
       expect((await o(adminA, lo.userId, m, a)).status, `${m}.${a}`).toBe(403);
     }
     expect((await o(adminA, adminA.userId, "finance", "view")).status).toBe(403);
@@ -632,5 +634,212 @@ describe("Audit of security profile and permission changes", () => {
     // employee-facing history for an administered account
     const anyLo = await userId("mlo");
     expect((await sa.get(`/api/access/users/${anyLo}`)).data.history).toBeInstanceOf(Array);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Owner clarifications (management-level finance, delegated editing, configurable mortgage
+// access, individual document authorisation, Home without departmental statistics).
+// ─────────────────────────────────────────────────────────────────────────────
+const over = (c: Client, uid: string, module: string, action: string, effect = "grant") => c.send("POST", `/api/access/users/${uid}/overrides`, { module, action, effect, reason: "Clarification test" });
+const unover = (c: Client, uid: string, module: string, action: string) => c.send("DELETE", `/api/access/users/${uid}/overrides`, { module, action });
+const text = (s: string) => new Blob([s], { type: "text/plain" });
+const docId = async (title: string) => (await row<{ id: string }>("select id from documents where title = $1 and archived_at is null", [title])).id;
+
+describe("Clarification 1 — Founders: management-level finance, not individual compensation", () => {
+  it("gives a Founder totals and reconciliation status only", async () => {
+    const sum = await founder.get("/api/finance/summary");
+    expect(sum.status).toBe(200);
+    expect(sum.data.length).toBeGreaterThan(0);
+    for (const r of sum.data) expect(Object.keys(r).sort()).toEqual(["dimension", "label", "records", "total_cents"]);
+    expect((await founder.get("/api/r/reconciliation_items")).status).toBe(200);
+    const m = (await founder.get("/api/metrics/finance")).data.map((x: any) => x.label);
+    expect(m).toContain("Open reconciliation items");
+    expect(m).not.toContain("Compensation records pending");
+    expect((await founder.get("/api/r/compensation_records")).status).toBe(403);
+    expect((await founder.get("/api/export/compensation_records")).status).toBe(403);
+    expect((await founder.send("POST", "/api/r/reconciliation_items", { recon_type: "wire", period: "2027-01", status: "open" })).status).toBe(403); // read-only
+    const html = await (await founder.raw("/finance")).text();
+    expect(html).toContain("Management summary");
+    for (const leak of ["Individual compensation, incentives", "Harper", "Sample-MLO", "Sample-Processor"]) expect(html, leak).not.toContain(leak);
+    // DB: individual rows are unreadable; the confidential compensation folder and its documents stay closed.
+    expect((await asUser(founder.userId, (c) => c.query("select 1 from compensation_records"))).rowCount).toBe(0);
+    expect((await asUser(founder.userId, (c) => c.query("select 1 from reconciliation_items"))).rowCount).toBeGreaterThan(0);
+    const folders = (await founder.get("/api/documents")).data.folders.map((f: any) => f.path);
+    expect(folders).toContain("03_Finance_and_Accounting");
+    expect(folders).not.toContain("03_Finance_and_Accounting/MLO_Compensation");
+    expect((await founder.raw(`/api/documents/${await docId("Synthetic Compensation Summary")}/file`)).status).toBe(404);
+  });
+  it("keeps Admins and Loan Officers out of finance entirely", async () => {
+    for (const c of [adminA, lo1]) {
+      expect((await c.get("/api/finance/summary")).status).toBe(403);
+      expect((await c.get("/api/metrics/finance")).status).toBe(403);
+      await expect(asUser(c.userId, (x) => x.query("select * from finance_summary()"))).rejects.toThrow(/not permitted/);
+    }
+  });
+  it("opens individual compensation to a Founder only with separate authorisation", async () => {
+    expect((await over(adminA, founder.userId, "finance", "view_all")).status).toBe(404); // an Admin cannot even see the account
+    expect((await over(sa, founder.userId, "finance", "view_all")).status).toBe(200);
+    try {
+      expect((await founder.get("/api/r/compensation_records")).data.length).toBeGreaterThan(0);
+    } finally {
+      expect((await unover(sa, founder.userId, "finance", "view_all")).status).toBe(200);
+    }
+    expect((await founder.get("/api/r/compensation_records")).status).toBe(403);
+  });
+});
+
+describe("Clarification 2 — Admins view other Admins; editing needs delegated permission", () => {
+  it("views by default, edits only after a Super Admin delegates employees.manage", async () => {
+    const b = (await adminA.get(`/api/employees/${E.adminB}`)).data;
+    expect(b.first_name).toBe("Emery");
+    expect((await adminA.send("PATCH", `/api/employees/${E.adminB}`, { version: b.version, designation: "Changed" })).status).toBe(403);
+    expect((await asUser(adminA.userId, (c) => c.query("update employees set designation = 'x' where id = $1", [E.adminB]))).rowCount).toBe(0);
+    expect((await over(adminA, adminA.userId, "employees", "manage")).status).toBe(403); // cannot delegate to themselves
+    expect((await over(sa, adminA.userId, "employees", "manage")).status).toBe(200);
+    try {
+      expect((await adminA.send("PATCH", `/api/employees/${E.adminB}`, { version: b.version, designation: "HR & Onboarding Administrator" })).status).toBe(200);
+      expect((await adminA.get(`/api/employees/${E.founder}`)).status).toBe(404); // delegation never reaches beyond what they can view
+      expect((await adminA.get(`/api/employees/${E.adminB}/personnel`)).status).toBe(403); // professional profile only
+    } finally {
+      expect((await unover(sa, adminA.userId, "employees", "manage")).status).toBe(200);
+    }
+    const again = (await adminA.get(`/api/employees/${E.adminB}`)).data;
+    expect((await adminA.send("PATCH", `/api/employees/${E.adminB}`, { version: again.version, designation: "x" })).status).toBe(403);
+  });
+});
+
+describe("Clarification 4 — Admin mortgage access is configurable through assigned permissions", () => {
+  it("has none by default and gains exactly what is assigned", async () => {
+    expect((await adminB.get("/api/r/leads")).status).toBe(403);
+    expect(await (await adminB.raw("/mortgage")).text()).toContain("Access restricted");
+    expect((await over(adminA, adminB.userId, "mortgage", "view")).status).toBe(403); // not by a fellow Admin
+    expect((await over(sa, adminB.userId, "mortgage", "view")).status).toBe(200);
+    try {
+      expect((await adminB.get("/api/r/leads")).data).toEqual([]); // view without view_all = assigned records only
+      expect((await over(sa, adminB.userId, "mortgage", "view_all")).status).toBe(200);
+      const all = (await row<{ n: number }>("select count(*)::int as n from leads where archived_at is null")).n;
+      expect((await adminB.get("/api/r/leads")).data.length).toBe(all);
+      expect((await adminB.send("POST", "/api/r/leads", { contact_label: "Probe", status: "new" })).status).toBe(403); // create was not assigned
+      expect(await (await adminB.raw("/mortgage")).text()).not.toContain("Access restricted");
+    } finally {
+      await unover(sa, adminB.userId, "mortgage", "view_all");
+      await unover(sa, adminB.userId, "mortgage", "view");
+    }
+    expect((await adminB.get("/api/r/leads")).status).toBe(403);
+  });
+});
+
+describe("Clarification 6 — individual document authorisation on top of folder rules", () => {
+  const access = (c: Client, id: string, body: object, method = "POST") => c.send(method, `/api/documents/${id}/access`, body);
+  const sees = async (c: Client, id: string, title: string) => ({
+    meta: (await c.get(`/api/documents/${id}`)).status, file: (await c.raw(`/api/documents/${id}/file`)).status, download: (await c.raw(`/api/documents/${id}/file?download=1&v=1`)).status,
+    listed: (await c.get("/api/documents")).data.documents.some((d: any) => d.id === id), found: (await searchTitles(c, title)).includes(`Document:${title}`),
+    page: (await (await c.raw(`/documents/${id}`)).text()).includes(title),
+  });
+  const OPEN = { meta: 200, file: 200, download: 200, listed: true, found: true, page: true };
+  const CLOSED = { meta: 404, file: 404, download: 404, listed: false, found: false, page: false };
+
+  it("a grant opens one document to one person without opening its folder", async () => {
+    const title = "Synthetic Licence Certificate TX";
+    const id = await docId(title);
+    expect(await sees(lo1, id, title)).toEqual(CLOSED);
+    expect((await access(adminA, id, { user_id: lo1.userId, effect: "grant" })).status).toBe(422); // reason required
+    expect((await access(adminA, id, { user_id: lo1.userId, effect: "grant", reason: "Own licence certificate (test)" })).status).toBe(200);
+    expect(await sees(lo1, id, title)).toEqual(OPEN);
+    expect(await sees(lo2, id, title)).toEqual(CLOSED); // the other Loan Officer gains nothing
+    const meta = (await lo1.get(`/api/documents/${id}`)).data;
+    expect(meta.doc).toMatchObject({ folder_visible: false, folder_path: "Shared with you individually" });
+    expect(meta.access).toEqual([]); // the grantee cannot see who else has access
+    expect((await lo1.get("/api/documents")).data.folders.some((f: any) => f.path.startsWith("04_"))).toBe(false);
+    expect((await lo1.send("PATCH", `/api/documents/${id}`, { version: meta.doc.version, title: "Hijack" })).status).toBe(403); // read-only
+    // DB
+    expect((await asUser(lo1.userId, (c) => c.query("select 1 from documents where id = $1", [id]))).rowCount).toBe(1);
+    expect((await asUser(lo1.userId, (c) => c.query("select 1 from document_versions where document_id = $1", [id]))).rowCount).toBe(1);
+    expect((await asUser(lo2.userId, (c) => c.query("select 1 from documents where id = $1", [id]))).rowCount).toBe(0);
+    expect((await asUser(lo2.userId, (c) => c.query("select 1 from document_versions where document_id = $1", [id]))).rowCount).toBe(0);
+    // removal is immediate
+    expect((await access(adminA, id, { user_id: lo1.userId }, "DELETE")).status).toBe(200);
+    expect(await sees(lo1, id, title)).toEqual(CLOSED);
+  });
+  it("a denial closes a document to one person even though the folder is open to everyone", async () => {
+    const title = "Synthetic Employee Handbook Placeholder";
+    const id = await docId(title);
+    expect(await sees(lo2, id, title)).toEqual(OPEN);
+    expect((await access(adminA, id, { user_id: lo2.userId, effect: "deny", reason: "Test denial" })).status).toBe(200);
+    try {
+      expect(await sees(lo2, id, title)).toEqual(CLOSED);
+      expect(await sees(lo1, id, title)).toEqual(OPEN);
+      expect((await asUser(lo2.userId, (c) => c.query("select 1 from documents where id = $1", [id]))).rowCount).toBe(0);
+    } finally {
+      expect((await access(adminA, id, { user_id: lo2.userId }, "DELETE")).status).toBe(200);
+    }
+    expect(await sees(lo2, id, title)).toEqual(OPEN);
+  });
+  it("a restricted document ignores folder access until someone is named", async () => {
+    const title = `Restricted memo ${unique()}`;
+    const folder = (await row<{ id: string }>("select id from folders where path = '05_Business_Resources/Policies'")).id;
+    const up = await adminA.upload("/api/documents", { folder_id: folder, title, restricted: "true", file: text("RESTRICTED-MEMO-BODY") }, "memo.txt");
+    expect(up.status).toBe(200);
+    const id = up.data.id;
+    for (const c of [lo1, lo2, founder]) expect(await sees(c, id, title), "before grant").toEqual(CLOSED);
+    for (const c of [adminA, adminB, sa]) expect((await c.get(`/api/documents/${id}`)).status).toBe(200); // uploader, document managers, Super Admin
+    expect(await searchTitles(lo1, "RESTRICTED-MEMO-BODY")).toEqual([]);
+    expect((await access(adminA, id, { user_id: lo1.userId, effect: "grant", reason: "Named reader (test)" })).status).toBe(200);
+    expect(await sees(lo1, id, title)).toEqual(OPEN);
+    expect(await sees(lo2, id, title)).toEqual(CLOSED);
+    expect(await (await lo1.raw(`/api/documents/${id}/file`)).text()).toBe("RESTRICTED-MEMO-BODY");
+    // lifting the restriction returns it to ordinary folder access
+    const v = (await adminA.get(`/api/documents/${id}`)).data.doc.version;
+    expect((await adminA.send("PATCH", `/api/documents/${id}`, { version: v, restricted: false })).status).toBe(200);
+    expect(await sees(lo2, id, title)).toEqual(OPEN);
+  });
+  it("only authorised document managers can administer access, and only for documents they can open", async () => {
+    const handbook = await docId("Synthetic Employee Handbook Placeholder");
+    for (const c of [lo1, founder]) {
+      expect((await access(c, handbook, { user_id: lo2.userId, effect: "grant", reason: "probe" })).status).toBe(403);
+      expect((await access(c, handbook, { user_id: lo2.userId }, "DELETE")).status).toBe(403);
+    }
+    const finance = await docId("Synthetic Compensation Summary");
+    const personnel = await docId("Synthetic Signed Offer Letter");
+    for (const hidden of [finance, personnel]) expect((await access(adminA, hidden, { user_id: lo1.userId, effect: "grant", reason: "probe" })).status).toBe(404);
+    expect((await access(adminA, handbook, { user_id: founder.userId, effect: "deny", reason: "probe" })).status).toBe(422); // a person outside their scope
+    await expect(asUser(lo1.userId, (c) => c.query("insert into document_access (document_id, user_id, effect, created_by) values ($1,$2,'grant',$2)", [finance, lo1.userId]))).rejects.toThrow(/row-level security/);
+    await expect(asUser(adminA.userId, (c) => c.query("insert into document_access (document_id, user_id, effect, created_by) values ($1,$2,'grant',$3)", [finance, lo1.userId, adminA.userId]))).rejects.toThrow(/row-level security/);
+    expect((await row<{ n: number }>("select count(*)::int as n from document_access where document_id = any($1)", [[finance, personnel]])).n).toBe(0);
+    // a Super Admin can, and the grant is honoured
+    expect((await access(sa, personnel, { user_id: lo1.userId, effect: "grant", reason: "Own offer letter (test)" })).status).toBe(200);
+    expect((await lo1.raw(`/api/documents/${personnel}/file`)).status).toBe(200);
+    expect((await lo2.raw(`/api/documents/${personnel}/file`)).status).toBe(404);
+    expect((await access(sa, personnel, { user_id: lo1.userId }, "DELETE")).status).toBe(200);
+    expect((await lo1.raw(`/api/documents/${personnel}/file`)).status).toBe(404);
+    const audited = (await admin.query("select distinct action from audit_log where action like 'document.access_%'")).rows.map((r) => r.action).sort();
+    expect(audited).toEqual(["document.access_denied", "document.access_granted", "document.access_removed"]);
+  });
+});
+
+describe("Home introduces the portal; operational figures live in their modules", () => {
+  it("shows every profile an introduction with no departmental statistics", async () => {
+    for (const [name, c] of Object.entries({ sa, founder, adminA, lo1 })) {
+      expect(Object.keys((await c.get("/api/dashboard")).data).sort(), name).toEqual(["approvals", "kind", "me", "myTasks", "training"]);
+      const html = await (await c.raw("/")).text();
+      for (const must of ["Welcome,", "What you can do here", "Your next tasks", "Latest announcements"]) expect(html, `${name}: ${must}`).toContain(must);
+      for (const stat of ["Active employees", "Renewals due", "Open reconciliation", "Stages awaiting action", "Loans in pipeline", "Open security exceptions"]) expect(html, `${name}: ${stat}`).not.toContain(stat);
+    }
+    const lo = await (await lo1.raw("/")).text();
+    for (const hidden of ["Finance &amp; Accounting", "Users &amp; Security Profiles", "Onboarding and offboarding workflows", "Approvals"]) expect(lo, hidden).not.toContain(hidden);
+  });
+  it("shows each module its own figures, to those entitled to them", async () => {
+    expect(await (await adminA.raw("/employees")).text()).toContain("Active employees");
+    expect(await (await adminA.raw("/onboarding")).text()).toContain("Stages awaiting action");
+    expect(await (await adminA.raw("/compliance")).text()).toContain("Training outstanding");
+    expect(await (await founder.raw("/mortgage")).text()).toContain("Loans in pipeline");
+    expect(await (await sa.raw("/admin/security")).text()).toContain("Open security exceptions");
+    expect(await (await lo1.raw("/employees")).text()).not.toContain("Active employees");
+    expect(await (await lo1.raw("/compliance")).text()).not.toContain("Training outstanding");
+    // counts respect record scope: an Admin's people figure excludes Founder records
+    const scope = await row<{ n: number }>("select count(*)::int as n from employees where archived_at is null and employment_status = 'active' and record_group <> 'founder'");
+    expect((await adminA.get("/api/metrics/people")).data.find((m: any) => m.label === "Active employees").value).toBe(scope.n);
+    expect((await sa.get("/api/metrics/nope")).status).toBe(404);
   });
 });

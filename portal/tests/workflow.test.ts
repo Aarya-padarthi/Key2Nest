@@ -13,14 +13,14 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
   const input = newEmployee();
 
   it("1–2. an administrator creates an employee and the backend issues a permanent Employee ID", async () => {
-    const before = (await hr.get("/api/dashboard")).data.sections.find((s: any) => s.title === "People").metrics.find((m: any) => m.label === "Starting soon").value;
+    const before = (await hr.get("/api/metrics/people")).data.find((m: any) => m.label === "Starting soon").value;
     const res = await hr.send("POST", "/api/employees", input);
     expect(res.status).toBe(200);
     ({ id, employee_code: code } = res.data);
     expect(code).toMatch(/^K2N-E-\d{4}$/);
     expect(res.data.onboarding_started).toBe(true);
-    // 8. dashboard metrics are live aggregates
-    const after = (await hr.get("/api/dashboard")).data.sections.find((s: any) => s.title === "People").metrics.find((m: any) => m.label === "Starting soon").value;
+    // 8. module figures are live aggregates
+    const after = (await hr.get("/api/metrics/people")).data.find((m: any) => m.label === "Starting soon").value;
     expect(after).toBe(before + 1);
   });
   it("3. the employee appears in the directory for authorised users", async () => {

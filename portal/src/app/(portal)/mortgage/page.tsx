@@ -1,6 +1,7 @@
 import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
+import { MetricStrip, loadMetrics } from "@/components/metrics";
 import { PageHead, Tabs, Denied, Synthetic, Pending } from "@/components/page";
 import { DataTable, FormButton, type FieldDef } from "@/components/ui";
 import { ConvertLead } from "./convert";
@@ -13,7 +14,7 @@ export default async function Mortgage({ searchParams }: { searchParams: Search 
   const sp = await searchParams;
   const tabs = [{ key: "leads", label: "Leads" }, { key: "loans", label: "Loan pipeline" }, { key: "lenders", label: "Lender reference" }, { key: "report", label: "Operational report" }];
   const tab = tabs.find((t) => t.key === first(sp.tab))?.key ?? "leads";
-  const d = await run(async (db) => ({ l: await lookups(db), leads: await listResource(db, "leads"), loans: await listResource(db, "loans"), lenders: await listResource(db, "lenders") }));
+  const d = await run(async (db) => ({ l: await lookups(db), metrics: await loadMetrics(db, user, "mortgage"), leads: await listResource(db, "leads"), loans: await listResource(db, "loans"), lenders: await listResource(db, "lenders") }));
   const all = can(user, "mortgage.view_all"), create = can(user, "mortgage.create"), edit = can(user, "mortgage.edit");
   const lenderOpts = d.lenders.map((x) => ({ value: x.id, label: String(x.name) }));
   const mloField: FieldDef[] = all ? [{ name: "assigned_mlo_id", label: "Assigned MLO", type: "select", options: d.l.mlos }] : [];
@@ -39,6 +40,7 @@ export default async function Mortgage({ searchParams }: { searchParams: Search 
       <div className="stack">
         <Synthetic />
         {!all && <div className="notice info">You see only the leads and loans assigned to you.</div>}
+        <MetricStrip metrics={d.metrics} label="Pipeline overview" />
         <Tabs base="/mortgage" tabs={tabs} current={tab} />
         {tab === "leads" && <>
           {create && <div><FormButton label="Add lead" variant="primary" spec={{ title: "Add lead", url: "/api/r/leads", fields: leadFields, success: "Lead created." }} initial={{ status: "new", ...(all ? {} : { assigned_mlo_id: user.employeeId }) }} /></div>}

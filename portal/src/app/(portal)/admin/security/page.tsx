@@ -1,6 +1,7 @@
 import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
+import { MetricStrip, loadMetrics } from "@/components/metrics";
 import { PageHead, Tabs, Denied, Synthetic } from "@/components/page";
 import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
 
@@ -12,7 +13,7 @@ export default async function Security({ searchParams }: { searchParams: Search 
   const sp = await searchParams;
   const tabs = [{ key: "devices", label: "Device inventory" }, { key: "exceptions", label: "Security exceptions" }, { key: "backups", label: "Backup & recovery" }];
   const tab = tabs.find((t) => t.key === first(sp.tab))?.key ?? "devices";
-  const d = await run(async (db) => ({ l: await lookups(db), devices: await listResource(db, "devices"), exceptions: await listResource(db, "security_exceptions"), backups: await listResource(db, "backup_records") }));
+  const d = await run(async (db) => ({ l: await lookups(db), metrics: await loadMetrics(db, user, "security"), devices: await listResource(db, "devices"), exceptions: await listResource(db, "security_exceptions"), backups: await listResource(db, "backup_records") }));
   const create = can(user, "security.create"), edit = can(user, "security.edit");
   const archive = (res: string): RowAction[] => can(user, "security.archive") ? [{ label: "Archive", variant: "danger", method: "DELETE", url: `/api/r/${res}/{id}`, confirm: "Archive this record?", success: "Record archived." }] : [];
   const deviceFields: FieldDef[] = [
@@ -38,6 +39,7 @@ export default async function Security({ searchParams }: { searchParams: Search 
       <div className="stack">
         <div className="notice warn"><b>Not verified.</b> Google Workspace security, Apple device management, Microsoft Intune and Bitdefender GravityZone are <b>not connected</b>. Nothing on this page proves that an external security control is in place.</div>
         <Synthetic />
+        <MetricStrip metrics={d.metrics} label="Recorded security items" />
         <Tabs base="/admin/security" tabs={tabs} current={tab} />
         {tab === "devices" && <>
           {create && <div><FormButton label="Add device" variant="primary" spec={{ title: "Add device", url: "/api/r/devices", fields: deviceFields, success: "Device recorded." }} initial={{ status: "in_use", management_status: "not_verified", device_type: "laptop" }} /></div>}

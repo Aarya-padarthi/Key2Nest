@@ -210,3 +210,24 @@ td.actions .btn { margin-left: 6px; }
   .dl { grid-template-columns: 1fr; gap: 0 0; } .dl dd { margin-bottom: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Home */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px); gap: 28px; align-items: center; padding: 30px 34px; border-radius: 14px; color: var(--ivory);
+  background: radial-gradient(900px 380px at 12% -20%, #1b3555 0%, var(--navy) 55%, var(--ink) 100%); border: 1px solid rgba(212, 175, 55, 0.3); box-shadow: var(--shadow-1); }
+.hero h1 { font-size: 36px; color: var(--ivory); margin: 6px 0 10px; }
+.hero p { color: rgba(244, 239, 227, 0.84); max-width: 62ch; margin: 0; font-size: 15.5px; }
+.hero .eyebrow { color: var(--gold-light); }
+.btn.ghost-light { background: transparent; color: var(--ivory); border-color: rgba(246, 217, 106, 0.5); }
+.btn.ghost-light:hover { background: rgba(212, 175, 55, 0.14); color: #fff; }
+.hero-id { margin: 0; padding: 16px 18px; border-left: 2px solid var(--gold); background: rgba(6, 17, 30, 0.45); border-radius: 0 10px 10px 0; display: grid; gap: 2px; }
+.hero-id dt { font-size: 10.5px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--gold-light); margin-top: 8px; }
+.hero-id dt:first-child { margin-top: 0; }
+.hero-id dd { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.area { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; background: var(--paper); border: 1px solid var(--hairline-soft); border-radius: var(--radius); color: var(--text); box-shadow: var(--shadow-1); }
+.area:hover { border-color: var(--gold-deep); text-decoration: none; color: var(--text); }
+.area b { display: block; font-family: var(--serif); font-weight: 500; font-size: 17px; margin-bottom: 2px; }
+.area span span { display: block; font-size: 13.5px; color: var(--muted); }
+.area-icon { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: var(--gold-light); }
+.area-icon svg { width: 18px; height: 18px; }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding: 22px 20px; } .hero h1 { font-size: 28px; } }

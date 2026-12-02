@@ -120,7 +120,7 @@ export const RESOURCES = {
     describe: (r) => `${r.loan_code}`,
   },
   compensation_records: {
-    table: "compensation_records", module: "finance", label: "Compensation record", viewPerm: "finance.view", archivable: true, redact: true,
+    table: "compensation_records", module: "finance", label: "Compensation record", viewPerm: "finance.view_all", archivable: true, redact: true,
     schema: z.object({
       employee_id: zId, loan_id: zOptId, record_type: z.enum(["mlo_compensation", "incentive", "processing_fee"]), period,
       amount_cents: z.number().int().min(0).max(1_000_000_000), payment_status: z.enum(["pending", "approved", "paid", "on_hold"]), notes: zOptText(),

@@ -2,6 +2,7 @@ import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
 import { JOB_CATEGORIES } from "@/lib/jobs";
+import { MetricStrip, loadMetrics } from "@/components/metrics";
 import { PageHead, Tabs, Synthetic } from "@/components/page";
 import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
 import { licenceFields, trainingFields } from "@/components/employee-profile";
@@ -21,6 +22,7 @@ export default async function Compliance({ searchParams }: { searchParams: Searc
   const tab = tabs.find((t) => t.key === first(sp.tab))?.key ?? tabs[0].key;
   const d = await run(async (db) => ({
     l: await lookups(db),
+    metrics: all ? await loadMetrics(db, user, "compliance") : [],
     company: all ? await listResource(db, "company_licences") : [],
     mlo: await listResource(db, "mlo_licences"),
     training: await listResource(db, "training_records"),
@@ -55,6 +57,7 @@ export default async function Compliance({ searchParams }: { searchParams: Searc
       <PageHead title={all ? "Compliance & Licensing" : "My licences & training"} description={all ? "Company licences and individual MLO licences are tracked separately. No regulatory deadline is assumed — only dates entered here are shown." : "Your own licence and training records."} />
       <div className="stack">
         <Synthetic />
+        <MetricStrip metrics={d.metrics} label="Licensing and compliance overview" />
         <Tabs base="/compliance" tabs={tabs} current={tab} />
         {tab === "deadlines" && <DataTable rows={deadlines} columns={[{ key: "kind", label: "Item" }, { key: "subject", label: "Subject" }, { key: "due", label: "Due", type: "date" }, { key: "owner", label: "Owner", hideSm: true }, { key: "flag", label: "Flag", type: "badge" }]}
           filters={[{ key: "kind", label: "Items" }]} empty={`No renewals due within ${d.win} days, outstanding training or missing information.`} />}

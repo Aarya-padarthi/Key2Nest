@@ -24,8 +24,8 @@ export async function search(db: Db, user: SessionUser, term: string): Promise<H
       from wiki_articles where ${editor ? "status <> 'archived'" : "status = 'published'"} and (title ilike $1 or summary ilike $1 or body ilike $1 or array_to_string(tags, ' ') ilike $1) limit 6`);
   }
   if (can(user, "documents.view")) {
-    await add(`select 'Document' as type, d.title, f.path as detail, '/documents/' || d.id as href
-      from documents d join folders f on f.id = d.folder_id where d.archived_at is null and (d.title ilike $1 or d.category ilike $1 or d.description ilike $1) limit 6`);
+    await add(`select 'Document' as type, d.title, doc_folder_path(d.id) as detail, '/documents/' || d.id as href
+      from documents d where d.archived_at is null and (d.title ilike $1 or d.category ilike $1 or d.description ilike $1) limit 6`);
   }
   if (can(user, "announcements.view")) {
     await add(`select 'Announcement' as type, title, null as detail, '/announcements/' || id as href from announcements a
