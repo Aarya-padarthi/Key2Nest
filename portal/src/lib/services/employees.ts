@@ -20,7 +20,8 @@ export const employeeInput = z.object({
   work_phone: zOptText(40),
   designation: zText(120),
   department: zText(80),
-  job_category: z.enum(JOB_CATEGORIES),
+  /** Retained for future use; no longer entered on forms. Still accepted when supplied. */
+  job_category: z.union([z.enum(JOB_CATEGORIES), z.literal(""), z.null()]).optional().transform((v) => v || null),
   manager_id: zOptId,
   joining_date: zDate,
   employment_status: z.enum(["pending_start", "active", "on_leave"]).default("pending_start"),
@@ -30,6 +31,9 @@ export const employeeInput = z.object({
   record_group: z.union([z.enum(RECORD_GROUPS), z.literal(""), z.null()]).optional().transform((v) => v || undefined),
 });
 const GROUP_BY_CATEGORY: Record<string, (typeof RECORD_GROUPS)[number]> = { management: "founder", mlo: "loan_officer", administration: "admin" };
+// The same established mapping read the other way, used only where it is one-to-one. "staff" covers
+// several job categories, so nothing is assumed for it and the category stays empty.
+const CATEGORY_BY_GROUP: Partial<Record<(typeof RECORD_GROUPS)[number], (typeof JOB_CATEGORIES)[number]>> = { founder: "management", loan_officer: "mlo", admin: "administration" };
 const FIELDS = Object.keys(employeeInput.shape);
 
 export const personnelInput = z.object({
@@ -42,7 +46,7 @@ export const personnelInput = z.object({
 
 export type EmployeeRow = {
   id: string; employee_code: string; first_name: string; last_name: string; preferred_name: string | null;
-  work_email: string; work_phone: string | null; designation: string; department: string; job_category: string;
+  work_email: string; work_phone: string | null; designation: string; department: string; job_category: string | null;
   manager_id: string | null; manager_name: string | null; record_group: string; joining_date: string | null; employment_status: string;
   nmls_id: string | null; responsibilities: string | null; personnel_folder_id: string | null; version: number;
   created_at: string; updated_at: string; archived_at: string | null;
@@ -93,7 +97,9 @@ async function checkManager(db: Db, managerId: string | null, selfId?: string) {
 export async function createEmployee(db: Db, user: SessionUser, raw: unknown) {
   if (!can(user, "employees.create")) throw forbidden();
   const input = employeeInput.parse(raw);
-  input.record_group ??= GROUP_BY_CATEGORY[input.job_category] ?? "staff";
+  input.record_group ??= input.job_category ? GROUP_BY_CATEGORY[input.job_category] ?? "staff" : undefined;
+  if (!input.record_group) throw invalid("Choose who this record belongs to.", { record_group: "Required." });
+  input.job_category ??= CATEGORY_BY_GROUP[input.record_group] ?? null;
   const allowed = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [input.record_group]);
   if (!allowed?.ok) throw forbidden("You are not authorised to create employee records in this record group.");
   await checkManager(db, input.manager_id);

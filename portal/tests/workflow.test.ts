@@ -255,3 +255,52 @@ describe("AC17 / AC18 — validation, honest failures and concurrent edits", () 
     }
   });
 });
+
+describe("Simplified employee entry — Job Category and Reporting Manager are not entered", () => {
+  const minimal = (over: Record<string, unknown> = {}) => {
+    const { job_category: _c, ...rest } = newEmployee();
+    void _c;
+    return { ...rest, ...over };
+  };
+  it("creates a Loan Officer without either field; onboarding and training still start", async () => {
+    const res = await hr.send("POST", "/api/employees", minimal({ record_group: "loan_officer" }));
+    expect(res.status).toBe(200);
+    expect(res.data).toMatchObject({ onboarding_started: true, training_records: 1 });
+    expect(await row("select job_category, manager_id, record_group from employees where id = $1", [res.data.id])).toEqual({ job_category: "mlo", manager_id: null, record_group: "loan_officer" });
+    expect((await stagesOf(hr, res.data.id)).map((s) => s.stage_key)).toEqual(["documents", "accounts", "licensing", "training", "orientation", "signoff"]);
+  });
+  it("creates other staff without inventing a job category, and says plainly that no workflow started", async () => {
+    const res = await hr.send("POST", "/api/employees", minimal({ record_group: "staff", designation: "Assistant" }));
+    expect(res.status).toBe(200);
+    expect(res.data).toMatchObject({ onboarding_started: false, training_records: 0 });
+    expect(await row("select job_category, manager_id from employees where id = $1", [res.data.id])).toEqual({ job_category: null, manager_id: null });
+    expect((await row<{ n: number }>("select count(*)::int as n from onboarding_instances where employee_id = $1", [res.data.id])).n).toBe(0);
+    expect((await hr.get(`/api/employees/${res.data.id}`)).status).toBe(200);
+  });
+  it("still requires the record to be classified, and keeps the access limits", async () => {
+    const none = await hr.send("POST", "/api/employees", minimal());
+    expect(none.status).toBe(422);
+    expect(none.error!.fields).toHaveProperty("record_group");
+    expect((await hr.send("POST", "/api/employees", minimal({ record_group: "founder" }))).status).toBe(403);
+    expect((await hr.send("POST", "/api/employees", minimal({ record_group: "admin" }))).status).toBe(403);
+  });
+  it("updates a record without the hidden fields and leaves their stored values untouched", async () => {
+    const id = await empId("mlo");
+    const before = await row<{ job_category: string; manager_id: string; version: number }>("select job_category, manager_id, version from employees where id = $1", [id]);
+    expect(before.job_category).toBe("mlo");
+    expect(before.manager_id).toBeTruthy(); // a Founder-group manager the Admin cannot even see
+    const res = await hr.send("PATCH", `/api/employees/${id}`, { version: before.version, work_phone: "555-0142", designation: "Mortgage Loan Originator" });
+    expect(res.status).toBe(200);
+    expect(await row("select job_category, manager_id from employees where id = $1", [id])).toEqual({ job_category: before.job_category, manager_id: before.manager_id });
+  });
+  it("does not show either field on the creation form, the edit form or profile views", async () => {
+    const id = await empId("mlo");
+    for (const [c, path] of [[hr, "/employees?new=1"], [hr, `/employees/${id}`], [superAdmin, `/employees/${id}`], [founder, `/employees/${id}`], [mlo, "/profile"], [hr, "/employees"]] as const) {
+      const html = await (await c.raw(path)).text();
+      for (const hidden of ["Job category", "job_category", "Reporting manager", "Reports to", "manager_id"]) expect(html, `${path}: ${hidden}`).not.toContain(hidden);
+      expect(html, path).toContain(path === "/employees?new=1" || path === "/employees" ? "Designation" : "Designation");
+    }
+    const profile = await (await superAdmin.raw(`/employees/${id}`)).text();
+    expect(profile).toContain("Security profile"); // remains a separate attribute from the designation
+  });
+});

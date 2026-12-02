@@ -50,7 +50,7 @@ export async function moduleMetrics(db: Db, user: SessionUser, module: MetricMod
         { label: "Starting soon", value: await n(db, "employees where archived_at is null and employment_status = 'pending_start'") },
         { label: "In offboarding", value: await n(db, "employees where archived_at is null and employment_status = 'offboarding'"), tone: "warn" },
         ...(can(user, "employees.edit") ? [{ label: "Records with missing information", tone: "warn" as const, value: await n(db,
-          "employees where archived_at is null and employment_status <> 'inactive' and (joining_date is null or (manager_id is null and job_category <> 'management') or work_phone is null or (job_category = 'mlo' and nmls_id is null))") }] : []),
+          "employees where archived_at is null and employment_status <> 'inactive' and (joining_date is null or work_phone is null or (job_category = 'mlo' and nmls_id is null))") }] : []),
       ];
     }
     case "onboarding": {

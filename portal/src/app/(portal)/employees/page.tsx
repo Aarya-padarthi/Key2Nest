@@ -8,6 +8,13 @@ import { DataTable, FormButton } from "@/components/ui";
 
 export const metadata = { title: "Employees" };
 
+/** Job category and reporting manager stay in the database but are not shown or sent to the browser. */
+function visible<T extends Record<string, unknown>>(row: T) {
+  const out: Record<string, unknown> = { ...row };
+  for (const hidden of ["job_category", "manager_id", "manager_name"]) delete out[hidden];
+  return out;
+}
+
 export default async function Employees({ searchParams }: { searchParams: Search }) {
   const { user, run } = await pageCtx();
   if (!can(user, "employees.view")) return <Denied what="the employee directory" />;
@@ -26,14 +33,13 @@ export default async function Employees({ searchParams }: { searchParams: Search
       <div className="stack">
       <MetricStrip metrics={metrics} label="People overview" />
       <DataTable
-        rows={rows.map((r) => ({ ...r, name: `${r.first_name} ${r.last_name}` }))}
+        rows={rows.map((r) => ({ ...visible(r), name: `${r.first_name} ${r.last_name}` }))}
         columns={[
           { key: "name", label: "Name", href: "/employees/{id}" },
           { key: "employee_code", label: "Employee ID" },
           { key: "designation", label: "Designation" },
           { key: "department", label: "Department", hideSm: true },
           { key: "work_email", label: "Work email", hideSm: true },
-          { key: "manager_name", label: "Reports to", hideSm: true },
           { key: "employment_status", label: "Status", type: "badge" },
           ...(manage ? [{ key: "onboarding_done", label: "Onboarding", type: "progress" as const, totalKey: "onboarding_total", hideSm: true }] : []),
         ]}

@@ -113,7 +113,8 @@ const stamp = Date.now().toString(36);
   await page.fill("#f-work_email", "synthetic.mlo@key2nesthomeloans.com"); // duplicate on purpose
   await page.fill("#f-designation", "Mortgage Loan Originator");
   await page.selectOption("#f-department", "Sales");
-  await page.selectOption("#f-job_category", "mlo");
+  if (await page.$("#f-job_category") || await page.$("#f-manager_id")) note("employee form still shows Job category or Reporting manager");
+  await page.selectOption("#f-record_group", "loan_officer");
   await page.fill("#f-joining_date", "2027-02-01");
   await page.click("[role=dialog] button[type=submit]");
   await page.waitForSelector("[role=dialog] >> text=already exists");

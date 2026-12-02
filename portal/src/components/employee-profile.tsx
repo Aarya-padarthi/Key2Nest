@@ -32,6 +32,9 @@ export async function loadProfile(db: Db, user: SessionUser, id: string) {
 
 export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof loadProfile>>; user: SessionUser }) {
   const e = p.employee;
+  // Job category and reporting manager are retained in the database but not shown or sent to the browser.
+  const formValues: Record<string, unknown> = { ...e };
+  for (const hidden of ["job_category", "manager_id", "manager_name"]) delete formValues[hidden];
   const edit = can(user, "employees.edit") && !e.archived_at;
   const done = p.stages.filter((s) => s.kind === "onboarding" && ["completed", "skipped"].includes(s.status)).length;
   const total = p.stages.filter((s) => s.kind === "onboarding").length;
@@ -43,9 +46,9 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
         <span style={{ flex: 1 }} />
         {edit && p.lookups && (
           <FormButton label="Edit employee" variant="primary"
-            spec={{ title: `Edit ${e.first_name} ${e.last_name}`, fields: employeeFields({ ...p.lookups, employees: [...p.lookups.employees.filter((o) => o.value !== e.id), ...(e.manager_id && !p.lookups.employees.some((o) => o.value === e.manager_id) ? [{ value: e.manager_id, label: "Current manager (restricted record)" }] : [])] }).filter((f) => !(["offboarding", "inactive"].includes(e.employment_status) && f.name === "employment_status")),
+            spec={{ title: `Edit ${e.first_name} ${e.last_name}`, fields: employeeFields(p.lookups).filter((f) => !(["offboarding", "inactive"].includes(e.employment_status) && f.name === "employment_status")),
               url: `/api/employees/${e.id}`, method: "PATCH", extra: { version: e.version }, success: "Employee updated. Dependent views now show the new information." }}
-            initial={e} />
+            initial={formValues} />
         )}
         {can(user, "employees.archive") && !["offboarding", "inactive"].includes(e.employment_status) && !e.archived_at && (
           <ActionButton spec={{ label: "Start offboarding", variant: "danger", url: `/api/employees/${e.id}/offboard`, body: { version: e.version },
@@ -63,13 +66,11 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
             <dt>Name</dt><dd>{e.first_name} {e.last_name}{e.preferred_name ? ` (“${e.preferred_name}”)` : ""}</dd>
             <dt>Designation</dt><dd>{e.designation}</dd>
             <dt>Department</dt><dd>{e.department}</dd>
-            <dt>Job category</dt><dd style={{ textTransform: "capitalize" }}>{e.job_category}</dd>
             <dt>Work email</dt><dd><a href={`mailto:${e.work_email}`}>{e.work_email}</a></dd>
             <dt>Work phone</dt><dd>{e.work_phone ?? "—"}</dd>
-            <dt>Reports to</dt><dd>{e.manager_id && e.manager_name ? <Link href={`/employees/${e.manager_id}`}>{e.manager_name}</Link> : "—"}</dd>
             <dt>Joining date</dt><dd>{fmt("date", e.joining_date)}</dd>
             <dt>NMLS ID</dt><dd>{e.nmls_id ?? "—"}</dd>
-            {p.lookups && <><dt>Record access group</dt><dd style={{ textTransform: "capitalize" }}>{e.record_group.replace("_", " ")}</dd></>}
+            {p.lookups && <><dt>Record belongs to</dt><dd style={{ textTransform: "capitalize" }}>{e.record_group.replace("_", " ")}</dd></>}
             <dt>Responsibilities</dt><dd>{e.responsibilities ?? "—"}</dd>
           </dl>
         </section>
