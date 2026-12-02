@@ -2,7 +2,7 @@ import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
 import { MetricStrip, loadMetrics } from "@/components/metrics";
-import { PageHead, Tabs, Denied, Synthetic } from "@/components/page";
+import { PageHead, Tabs, Denied } from "@/components/page";
 import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
 
 export const metadata = { title: "Cybersecurity" };
@@ -38,7 +38,6 @@ export default async function Security({ searchParams }: { searchParams: Search 
       <PageHead title="Cybersecurity" description="Administrative records that support the Key2Nest Information Security Policy. These are manually maintained records, not live security telemetry." />
       <div className="stack">
         <div className="notice warn"><b>Not verified.</b> Google Workspace security, Apple device management, Microsoft Intune and Bitdefender GravityZone are <b>not connected</b>. Nothing on this page proves that an external security control is in place.</div>
-        <Synthetic />
         <MetricStrip metrics={d.metrics} label="Recorded security items" />
         <Tabs base="/admin/security" tabs={tabs} current={tab} />
         {tab === "devices" && <>

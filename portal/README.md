@@ -26,7 +26,7 @@ remaining synthetic accounts (`itadmin`, `employee`, `suspended`, `pending`, …
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Production build, then 156 API/database tests against the built app on a throw-away database |
+| `npm test` | Production build, then 169 API/database tests against the built app on a throw-away database |
 | `npm run test:e2e` | Browser checks against a running `npm run dev` (needs Playwright on the machine) |
 | `npm run typecheck` / `npm run lint` / `npm run build` | Static checks and production build |
 | `npm run db:migrate` | Apply new migrations only · `npm run db:reset` rebuilds a **local** database (refuses non-local hosts) |
@@ -142,7 +142,7 @@ company-wide or per department.
 ```bash
 git pull
 npm install
-npm run db:migrate      # applies only the migrations not yet applied (004–007); do NOT run db:reset
+npm run db:migrate      # applies only the migrations not yet applied (004–008); do NOT run db:reset
 ```
 
 Then restart `npx next dev -H 127.0.0.1 -p 3000`. Everyone is signed out once. Accounts after the
@@ -150,6 +150,29 @@ upgrade: `synthetic.superadmin@…` (Super Admin), `synthetic.founder@…` (Part
 `synthetic.opsadmin@…` and `synthetic.hradmin@…` (Admin), `synthetic.mlo@…` and `synthetic.mlo2@…`
 (Loan Officer). The other synthetic accounts were **not** mapped: they are pending on inactive
 legacy profiles and are refused at sign-in until a Super Admin assigns a profile.
+
+## 4a. Minimum viable portal (migration 008)
+
+Four primary areas: **Home** (welcome, search, shortcuts, announcements), **People** (employee
+profiles, MLO onboarding, licensing, training; shown to a Loan Officer as *My Profile*),
+**Knowledge** (articles and policies, documents, announcements) and **Admin** (one landing page for
+employees, access, knowledge, workflow configuration, system and audit).
+
+- Mortgage Operations, Finance & Accounting, Cybersecurity, Tasks and Approvals have **no navigation
+  entry**. Their pages, APIs, data and permission checks are unchanged; nothing was deleted.
+- The employee form holds first name, last name, company email, phone, Employee Type, designation,
+  NMLS ID (Loan Officers), joining date and employment status. Department, job category, reporting
+  manager, preferred name and responsibilities stay in the database and are not shown or sent to the browser.
+- An Employee Type can *suggest* a security profile when access is enabled. It never grants one,
+  Super Admin can never be suggested, and new accounts start pending.
+- MLO onboarding follows the company SOP (v0.1, **draft**): twelve steps with the SOP's order,
+  dependencies and "done when" lines, the tracker's statuses (In progress, Waiting, Blocked, Done,
+  N/A) and its "Cleared" milestone. Open items in the SOP are left unset. Owner labels are role
+  descriptions; enter the named owners under Admin → Workflow configuration (they are stored in the
+  database, not in this repository). Workflows already in progress keep their original steps.
+- Documents are normally added as **Google Drive links** (reference only; no connection to Drive is
+  made). Folder rules, the restricted flag and individual grants/denials apply to links as to files.
+- **Mark as left** makes any employee inactive and revokes their portal access immediately.
 
 ## 5. Modules
 
@@ -169,7 +192,7 @@ legacy profiles and are refused at sign-in until a Super Admin assigns a profile
 
 ## 6. Verification evidence (CONFIRMED on 2026-12-01 in the build environment)
 
-`npm test` → 156/156 passing against the production build, on a fresh database and again on a
+`npm test` → 169/169 passing against the production build, on a fresh database and again on a
 database upgraded from the baseline (`K2N_TEST_FROM_BASELINE=1`); `tests/security.test.ts` holds the
 security-profile authorization tests; `npm run test:e2e` → all checks passing;
 `tsc --noEmit`, `eslint .` and `next build` clean.
@@ -197,7 +220,7 @@ security-profile authorization tests; `npm run test:e2e` → all checks passing;
 | 19 | Audit history | PASS (append-only at database level) | `workflow.test.ts` |
 | 20 | No synthetic auth bypass in production build | PASS | `build.test.ts` AC20 |
 | 21 | No credentials in source or client payloads | PASS (pattern scan of source and browser bundles) | `build.test.ts` AC21 |
-| 22 | Automated tests pass | PASS | 156/156 |
+| 22 | Automated tests pass | PASS | 169/169 |
 | 23 | Type check, lint, production build | PASS | |
 | 24 | Desktop and mobile usable | PASS (1440px and iPhone 13 emulation, Chromium only) | e2e |
 | 25 | All navigation and action controls work | PARTIAL — every nav link, tab and first detail page for all four profiles (six accounts), plus the main create/edit/approve/upload flows, were exercised in a browser; not every button on every page was clicked | e2e |

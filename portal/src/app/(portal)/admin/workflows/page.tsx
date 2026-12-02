@@ -17,15 +17,17 @@ export default async function Workflows() {
   ];
   return (
     <>
-      <PageHead title="Workflow Configuration" crumbs={[{ label: "Onboarding", href: "/onboarding" }]}
+      <PageHead title="Workflow Configuration" crumbs={[{ label: "Admin", href: "/admin" }]}
         description="Define the stages, owners, dependencies and due dates that are generated when an employee is added or offboarded. Changes apply to workflows started from now on; running workflows keep the stages they started with."
-        actions={<FormButton label="New workflow" variant="primary" spec={{ title: "New workflow", url: "/api/admin/workflows", fields: tplFields, success: "Workflow created. Add its stages next." }} initial={{ kind: "onboarding", is_active: true, config_status: "pending_configuration", applies_to_types: [] }} />} />
+        actions={<><a className="btn" href="/compliance?tab=requirements">Training requirements</a><FormButton label="New workflow" variant="primary" spec={{ title: "New workflow", url: "/api/admin/workflows", fields: tplFields, success: "Workflow created. Add its stages next." }} initial={{ kind: "onboarding", is_active: true, config_status: "pending_configuration", applies_to_types: [] }} /></>} />
       <div className="stack">
-        <Pending>The seeded workflows are placeholders. The Key2Nest MLO onboarding SOP was not available to this build, so stages, owners and due dates must be confirmed and marked “confirmed” by management.</Pending>
+        <Pending>The MLO onboarding workflow follows the onboarding SOP, which is a draft (v0.1) awaiting management approval. Its open items — document owner, approver, number of initial loans, funding steps and target days — are deliberately left unset. Enter the named owners here; mark the workflow “confirmed” once the SOP is approved.</Pending>
         {templates.map((t) => {
           const stageFields: FieldDef[] = [
             { name: "stage_key", label: "Stage key", required: true, help: "Stable identifier, e.g. nmls_sponsorship", createOnly: true }, { name: "name", label: "Stage name", required: true },
-            { name: "owner_role", label: "Owning team (role)", type: "select", options: l.roles, required: true }, { name: "sort", label: "Order", type: "number" },
+            { name: "owner_label", label: "Named owner", help: "The person, team or role responsible, as written in the SOP." },
+            { name: "owner_role", label: "Who may update it in the portal", type: "select", options: l.roles, required: true, help: "A security profile. Independent of the named owner." }, { name: "sort", label: "Order", type: "number" },
+            { name: "in_cleared", label: "Counts towards “Cleared”", type: "checkbox" },
             { name: "due_offset_days", label: "Due (days after start)", type: "number", help: "Leave empty for no due date" },
             { name: "depends_on", label: "Runs after (dependencies)", type: "multi", options: t.stages.map((s) => ({ value: s.stage_key, label: s.name })), help: "Stages with no unmet dependencies run in parallel." },
             { name: "description", label: "Description", type: "textarea" }, { name: "completion_criteria", label: "Completion criteria", type: "textarea" },
@@ -39,8 +41,8 @@ export default async function Workflows() {
                   <FormButton small label="Edit workflow" spec={{ title: "Edit workflow", url: `/api/admin/workflows/${t.id}`, method: "PATCH", extra: { version: t.version, kind: t.kind }, fields: tplFields, success: "Workflow updated." }} initial={t} />
                   <FormButton small label="Add stage" variant="primary" spec={{ title: `Add stage to ${t.name}`, url: `/api/admin/workflows/${t.id}/stages`, fields: stageFields, success: "Stage added." }} initial={{ is_active: true, sort: (t.stages.at(-1)?.sort ?? 0) + 10, owner_role: "hr_admin", depends_on: [], required_documents: [] }} /></div>
               </div>
-              <DataTable rows={t.stages.map((s) => ({ ...s, owner: l.roles.find((r) => r.value === s.owner_role)?.label }))}
-                columns={[{ key: "sort", label: "#" }, { key: "name", label: "Stage" }, { key: "owner", label: "Owner" }, { key: "depends_on", label: "Runs after", type: "list", hideSm: true }, { key: "due_offset_days", label: "Due (days)", hideSm: true }, { key: "required_documents", label: "Required documents", type: "list", hideSm: true }, { key: "is_active", label: "Active", type: "bool" }]}
+              <DataTable rows={t.stages.map((s) => ({ ...s, owner: s.owner_label ?? l.roles.find((r) => r.value === s.owner_role)?.label }))}
+                columns={[{ key: "sort", label: "#" }, { key: "name", label: "Stage" }, { key: "owner", label: "Named owner" }, { key: "depends_on", label: "Runs after", type: "list", hideSm: true }, { key: "due_offset_days", label: "Due (days)", hideSm: true }, { key: "required_documents", label: "Required documents", type: "list", hideSm: true }, { key: "is_active", label: "Active", type: "bool" }]}
                 edit={{ spec: { title: "Edit stage", fields: stageFields.map((f) => (f.name === "depends_on" ? { ...f } : f)), extra: {} }, url: `/api/admin/workflows/${t.id}/stages/{id}` }} empty="This workflow has no stages yet." />
             </section>
           );

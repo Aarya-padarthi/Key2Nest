@@ -32,11 +32,13 @@ describe("Single-entry employee workflow (AC9–AC12, AC19)", () => {
   });
   it("4–5. onboarding stages and the first tasks were generated for the owning teams", async () => {
     const stages = await stagesOf(hr, id);
-    expect(stages.map((s) => s.stage_key)).toEqual(["documents", "accounts", "licensing", "training", "orientation", "signoff"]);
-    expect(stages.filter((s) => s.status === "ready").map((s) => s.stage_key)).toEqual(["documents", "accounts"]); // parallel stages
-    expect(stages.filter((s) => s.status === "blocked")).toHaveLength(4);
-    const tasks = (await admin.query("select assignee_role, status from tasks where related_employee_id = $1 order by assignee_role", [id])).rows;
-    expect(tasks).toEqual([{ assignee_role: "admin", status: "open" }, { assignee_role: "admin", status: "open" }]);
+    // The twelve steps of the onboarding SOP, in order.
+    expect(stages.map((s) => s.stage_key)).toEqual(["s1a", "s1b", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7", "s8", "s9", "s10"]);
+    expect(stages.filter((s) => s.status === "blocked").map((s) => s.stage_key)).toEqual(["s6", "s7", "s9"]); // 6 after 1B; 7 after 5A+5B; 9 after 1–8
+    expect(stages.filter((s) => s.status === "ready")).toHaveLength(9);
+    const tasks = (await admin.query("select assignee_role, status from tasks where related_employee_id = $1", [id])).rows;
+    expect(tasks).toHaveLength(9);
+    expect(tasks.every((t) => t.assignee_role === "admin" && t.status === "open")).toBe(true);
     expect((await it_.get("/api/tasks")).data.some((t: any) => t.related_employee_id === id)).toBe(true);
   });
   it("6. applicable compliance records were initialised", async () => {
@@ -105,48 +107,82 @@ describe("AC11 — onboarding stays attached to the right employee", () => {
     const b = (await hr.send("POST", "/api/employees", newEmployee({ last_name: "Alpha-B" }))).data.id;
     const [sa, sb] = [await stagesOf(hr, a), await stagesOf(hr, b)];
     expect(sa.every((s) => s.employee_id === a) && sb.every((s) => s.employee_id === b)).toBe(true);
-    const doc = sa.find((s) => s.stage_key === "documents")!;
+    const doc = sa.find((s) => s.stage_key === "s1b")!;
     expect((await hr.send("POST", `/api/onboarding/stages/${doc.id}`, { action: "complete", version: doc.version, note: "filed" })).status).toBe(200);
     // rename so the directory order of A and B flips, then re-read by stable id
     const cur = (await hr.get(`/api/employees/${a}`)).data;
     await hr.send("PATCH", `/api/employees/${a}`, { version: cur.version, last_name: "Aardvark-A" });
     const [sa2, sb2] = [await stagesOf(hr, a), await stagesOf(hr, b)];
-    expect(sa2.find((s) => s.stage_key === "documents")!.status).toBe("completed");
-    expect(sa2.find((s) => s.stage_key === "licensing")!.status).toBe("ready"); // dependency unblocked
+    expect(sa2.find((s) => s.stage_key === "s1b")!.status).toBe("completed");
+    expect(sa2.find((s) => s.stage_key === "s6")!.status).toBe("ready"); // lender introductions start once sponsorship is approved
     expect(sb2.map((s) => s.status)).toEqual(sb.map((s) => s.status)); // B untouched
     const task = await row<{ status: string }>("select status from tasks where source_id = $1", [doc.id]);
     expect(task.status).toBe("done");
   });
-  it("runs a workflow to completion through tasks, exceptions and dependencies", async () => {
+  it("runs the SOP workflow end to end: statuses, named owners, dependencies, Cleared and completion", async () => {
     const id = (await hr.send("POST", "/api/employees", newEmployee())).data.id;
     let s = await stagesOf(hr, id);
-    const by = (k: string) => s.find((x) => x.stage_key === k)!;
+    const by = (k: string) => s.find((x) => x.stage_key === k)! as any;
     const act = async (c: Client, key: string, action: string, note?: string) => {
       s = await stagesOf(hr, id);
       return c.send("POST", `/api/onboarding/stages/${by(key).id}`, { action, version: by(key).version, note });
     };
-    // a blocked stage cannot be completed early
-    expect((await act(hr, "orientation", "complete")).status).toBe(409);
-    // an exception needs an explanation and blocks the linked task
-    expect((await act(hr, "documents", "exception")).status).toBe(422);
-    expect((await act(hr, "documents", "exception", "awaiting signature")).status).toBe(200);
-    expect((await row<{ status: string }>("select status from tasks where source_id = $1", [by("documents").id])).status).toBe("blocked");
-    expect((await act(hr, "documents", "resolve")).status).toBe(200);
-    expect((await act(hr, "documents", "complete")).status).toBe(200);
-    // the owning team completes a stage from the task list — no second tracker
-    const itTask = (await it_.get("/api/tasks")).data.find((t: any) => t.related_employee_id === id && t.title.includes("Create company accounts"));
-    expect((await emp.send("PATCH", `/api/tasks/${itTask.id}`, { version: itTask.version, status: "done" })).status).toBe(404); // not their task
-    expect((await it_.send("PATCH", `/api/tasks/${itTask.id}`, { version: itTask.version, status: "done", completion_evidence: "accounts created" })).status).toBe(200);
+    const data = (await hr.get(`/api/onboarding/${id}`)).data;
+    expect(data.instances[0]).toMatchObject({ workflow: "MLO Onboarding — SOP v0.1 (draft)", config_status: "pending_configuration" }); // a draft, not confirmed policy
+    expect(Object.fromEntries(data.stages.map((x: any) => [x.stage_key, x.owner_label]))).toMatchObject({ s1a: "Admin", s3: "Partners / Admin", s7: "Training team", s8: "Operations Lead", s9: "Assigned mentor" });
+    expect(data.stages.every((x: any) => x.due_date === null)).toBe(true); // no completion targets are invented
+    expect(data.stages.filter((x: any) => x.in_cleared).map((x: any) => x.stage_key)).toEqual(["s1a", "s1b", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7", "s8"]);
+    // a step waiting on earlier steps cannot be completed early
+    expect((await act(hr, "s9", "complete")).status).toBe(409);
+    expect((await act(hr, "s6", "complete")).status).toBe(409);
+    // Blocked needs an explanation and blocks the linked task; Waiting is its own status
+    expect((await act(hr, "s2", "exception")).status).toBe(422);
+    expect((await act(hr, "s2", "exception", "form not returned")).status).toBe(200);
+    expect((await row<{ status: string }>("select status from tasks where source_id = $1", [by("s2").id])).status).toBe("blocked");
+    expect((await act(hr, "s2", "resolve")).status).toBe(200);
+    expect((await act(hr, "s3", "wait", "waiting on the MLO to sign")).status).toBe(200);
     s = await stagesOf(hr, id);
-    expect(by("accounts").status).toBe("completed");
-    for (const k of ["licensing", "training", "orientation"]) expect(by(k).status, k).toBe("ready"); // parallel stages unblocked
-    expect(by("signoff").status).toBe("blocked");
-    for (const k of ["licensing", "training", "orientation"]) expect((await act(hr, k, "complete")).status, k).toBe(200);
-    s = await stagesOf(ops, id);
-    expect(by("signoff").status).toBe("ready");
-    expect((await act(ops, "signoff", "complete")).status).toBe(200);
+    expect(by("s3").status).toBe("waiting");
+    expect((await act(hr, "s3", "complete")).status).toBe(200);
+    expect((await act(hr, "s2", "complete")).status).toBe(200);
+    // completing from the generated task keeps step and task in step
+    const task = (await it_.get("/api/tasks")).data.find((t: any) => t.related_employee_id === id && t.title.includes("5A · ARIVE access"));
+    expect((await emp.send("PATCH", `/api/tasks/${task.id}`, { version: task.version, status: "done" })).status).toBe(404); // not a Loan Officer's task
+    expect((await it_.send("PATCH", `/api/tasks/${task.id}`, { version: task.version, status: "done", completion_evidence: "invitation accepted" })).status).toBe(200);
+    s = await stagesOf(hr, id);
+    expect(by("s5a").status).toBe("completed");
+    expect(by("s7").status).toBe("blocked"); // still needs 5B
+    expect((await act(hr, "s5b", "complete")).status).toBe(200);
+    s = await stagesOf(hr, id);
+    expect(by("s7").status).toBe("ready");
+    expect((await act(hr, "s1b", "complete", "approved in every state")).status).toBe(200);
+    s = await stagesOf(hr, id);
+    expect(by("s6").status).toBe("ready");
+    // N/A needs a reason; a Loan Officer or Founder cannot touch the steps
+    expect((await act(hr, "s8", "skip")).status).toBe(422);
+    for (const c of [emp, founder]) expect((await act(c, "s8", "skip", "x")).status).toBeGreaterThanOrEqual(403);
+    expect((await act(hr, "s8", "skip", "processor already assigned")).status).toBe(200);
+    for (const k of ["s1a", "s4", "s6", "s7"]) expect((await act(ops, k, "complete")).status, k).toBe(200);
+    s = await stagesOf(hr, id);
+    // Cleared: steps 1A–8 are Done or N/A; first-loans support opens; onboarding itself is not finished
+    expect(s.filter((x: any) => x.in_cleared).every((x) => ["completed", "skipped"].includes(x.status))).toBe(true);
+    expect(by("s9").status).toBe("ready");
+    expect((await hr.get(`/api/onboarding/${id}`)).data.instances[0].status).toBe("in_progress");
+    expect(await (await hr.raw(`/onboarding/${id}`)).text()).toContain("Cleared");
+    expect((await act(hr, "s9", "complete")).status).toBe(200);
+    expect((await act(hr, "s10", "complete")).status).toBe(200);
     expect((await hr.get(`/api/onboarding/${id}`)).data.instances[0].status).toBe("completed");
-    expect((await row<{ n: number }>("select count(*)::int as n from tasks where related_employee_id = $1 and status <> 'done'", [id])).n).toBe(0);
+    expect((await row<{ n: number }>("select count(*)::int as n from tasks where related_employee_id = $1 and status not in ('done','cancelled')", [id])).n).toBe(0);
+  });
+  it("keeps earlier workflows and their history intact, and no longer starts the placeholder for new Loan Officers", async () => {
+    const live = (await admin.query("select t.name from workflow_templates t where t.kind = 'onboarding' and t.is_active and 'loan_officer' = any(t.applies_to_types)")).rows.map((r) => r.name);
+    expect(live).toEqual(["MLO Onboarding — SOP v0.1 (draft)"]);
+    // the seeded in-progress onboarding still has every step it started with
+    const parker = await row<{ id: string }>("select id from employees where last_name = 'Sample-NewMLO'");
+    const before = (await admin.query("select count(*)::int as n from onboarding_stages where employee_id = $1", [parker.id])).rows[0].n;
+    expect(before).toBeGreaterThan(0);
+    expect((await hr.get(`/api/onboarding/${parker.id}`)).data.stages).toHaveLength(before);
+    expect((await row<{ n: number }>("select count(*)::int as n from workflow_template_stages where owner_label is not null")).n).toBe(12);
   });
   it("offboarding generates tasks and revokes portal access when it completes", async () => {
     const e = newEmployee({ designation: "Assistant", employment_status: "active" });
@@ -282,7 +318,7 @@ describe("Employee Type — separate from Designation and Security Profile", () 
     expect(res.status).toBe(200);
     expect(res.data).toMatchObject({ onboarding_started: true, onboarding_state: "started", training_records: 1 });
     expect(await row("select job_category, manager_id, record_group from employees where id = $1", [res.data.id])).toEqual({ job_category: "mlo", manager_id: null, record_group: "loan_officer" });
-    expect((await stagesOf(hr, res.data.id)).map((s) => s.stage_key)).toEqual(["documents", "accounts", "licensing", "training", "orientation", "signoff"]);
+    expect((await stagesOf(hr, res.data.id)).map((s) => s.stage_key)).toEqual(["s1a", "s1b", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7", "s8", "s9", "s10"]);
     expect((await admin.query("select name from training_records where employee_id = $1", [res.data.id])).rows).toEqual([{ name: "BSA/AML Training" }]);
   });
   it("assigns no unconfirmed onboarding or training to Founders or Admins, and says so explicitly", async () => {
@@ -298,6 +334,24 @@ describe("Employee Type — separate from Designation and Security Profile", () 
     expect(Object.fromEntries(cfg.map((t: any) => [t.key, t.onboarding_state]))).toMatchObject({ founder: "unconfigured", admin: "unconfigured", loan_officer: "workflow" });
     for (const t of cfg.filter((x: any) => ["founder", "admin"].includes(x.key))) expect([t.workflows, t.training]).toEqual([[], []]);
     expect((await superAdmin.get("/api/metrics/onboarding")).data.find((m: any) => m.label.includes("no onboarding configured")).value).toBeGreaterThanOrEqual(2);
+  });
+  it("needs only the confirmed fields; hidden fields are optional and stored legacy values are kept", async () => {
+    const u = unique();
+    const res = await hr.send("POST", "/api/employees", { first_name: "Min", last_name: `Imal-${u}`, work_email: `min.${u}@key2nesthomeloans.com`, record_group: "loan_officer", designation: "Loan Officer" });
+    expect(res.status).toBe(200);
+    expect(res.data.employee_code).toMatch(/^K2N-E-\d{4}$/);
+    expect(await row("select department, preferred_name, responsibilities, work_phone, joining_date, nmls_id, employment_status from employees where id = $1", [res.data.id]))
+      .toEqual({ department: null, preferred_name: null, responsibilities: null, work_phone: null, joining_date: null, nmls_id: null, employment_status: "pending_start" });
+    const id = await empId("mlo");
+    const before = await row<{ department: string; responsibilities: string; version: number }>("select department, responsibilities, version from employees where id = $1", [id]);
+    expect(before.department).toBe("Sales");
+    await hr.send("PATCH", `/api/employees/${id}`, { version: before.version, designation: "Mortgage Loan Originator" });
+    expect(await row("select department, responsibilities from employees where id = $1", [id])).toEqual({ department: before.department, responsibilities: before.responsibilities });
+    const form = await (await hr.raw("/employees?new=1")).text();
+    for (const label of ["First name", "Last name", "Company email", "Phone number", "Employee Type", "Designation", "Joining date", "Employment status"]) expect(form, label).toContain(label);
+    for (const gone of ["Department", "Preferred name", "Assigned responsibilities", "\\\"department\\\"", "Reporting manager", "Job category"]) expect(form, gone).not.toContain(gone);
+    const profile = await (await hr.raw(`/employees/${id}`)).text();
+    for (const gone of ["Department", "Responsibilities", "Preferred name", "Confidential personnel record<", "Personal email", "Assigned systems"]) expect(profile, gone).not.toContain(gone);
   });
   it("requires a selectable, known type and keeps the access limits", async () => {
     const { record_group: _t, ...noType } = newEmployee();

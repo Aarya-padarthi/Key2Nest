@@ -3,6 +3,7 @@ import { pageCtx } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { feed } from "@/lib/services/announcements";
 import { PageHead, Denied } from "@/components/page";
+import { KnowledgeTabs } from "@/components/areas";
 import { ActionButton } from "@/components/ui";
 import { fmt } from "@/lib/format";
 
@@ -14,8 +15,9 @@ export default async function Announcements() {
   const items = await run((db) => feed(db, 100));
   return (
     <>
-      <PageHead title="Announcements" description="Published company and department updates."
+      <PageHead title="Announcements" crumbs={[{ label: "Knowledge", href: "/knowledge" }]} description="Published company updates."
         actions={(can(user, "announcements.create") || can(user, "announcements.approve")) && <Link className="btn primary" href="/announcements/manage">Manage announcements</Link>} />
+      <KnowledgeTabs user={user} current="announcements" />
       {items.length === 0 ? <div className="card empty"><b>No announcements yet</b>Published announcements for the company or your department appear here.</div> : (
         <div className="stack">
           {items.map((a) => (

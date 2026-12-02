@@ -218,6 +218,12 @@ describe("AC17 — integration failures are reported, never disguised as success
     expect((await emp.send("POST", `/api/announcements/${draft.data.id}/ack`)).status).toBe(422);
     expect((await superAdmin.send("PATCH", "/api/admin/integrations/google_drive", { status: "test_adapter" })).status).toBe(409); // cannot fake a real connection
   });
+  it("keeps stored audience and scheduling when an announcement is edited through the simplified form", async () => {
+    const d = await ops.send("POST", "/api/announcements", { title: `Dept ${unique()}`, body: "Body", audience: "department", audience_department: "Finance", requires_ack: true });
+    expect((await ops.send("PATCH", `/api/announcements/${d.data.id}`, { version: 1, title: "Edited title", body: "Edited body", is_important: true })).status).toBe(200);
+    expect(await row("select title, audience, audience_department, requires_ack, is_important from announcements where id = $1", [d.data.id]))
+      .toEqual({ title: "Edited title", audience: "department", audience_department: "Finance", requires_ack: true, is_important: true });
+  });
   it("schedules announcements instead of publishing early, and records acknowledgments once", async () => {
     const future = new Date(Date.now() + 3 * 864e5).toISOString();
     const d = await ops.send("POST", "/api/announcements", { title: `Scheduled ${unique()}`, body: "Later", audience: "company", publish_at: future, requires_ack: true });

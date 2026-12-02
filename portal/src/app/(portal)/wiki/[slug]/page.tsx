@@ -30,7 +30,7 @@ export default async function Article({ params }: { params: Promise<{ slug: stri
   const act = (action: string) => ({ url: `/api/wiki/${a.id}/action`, body: { action, version: a.version } });
   return (
     <>
-      <PageHead title={a.title} eyebrow={a.category} crumbs={[{ label: "K2N Wiki", href: "/wiki" }]} description={a.summary ?? undefined}
+      <PageHead title={a.title} eyebrow={a.category} crumbs={[{ label: "Knowledge", href: "/knowledge" }, { label: "Articles", href: "/wiki" }]} description={a.summary ?? undefined}
         actions={<>
           {a.status !== "published" && <Badge value={a.status} />}
           {can(user, "wiki.edit") && a.status !== "archived" && <Link className="btn" href={`/wiki/${a.slug}/edit`}>Edit</Link>}

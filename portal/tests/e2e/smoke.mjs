@@ -76,8 +76,15 @@ for (const role of ROLES) {
     const tabs = await page.$$eval("nav.tabs a", (as) => as.map((a) => a.getAttribute("href")));
     for (const t of tabs) { await check(page, role, t); pages++; }
   }
-  for (const list of ["/employees", "/tasks", "/wiki", "/documents", "/announcements", "/onboarding"]) {
-    if (!links.includes(list)) continue;
+  // every section inside the areas, then the first detail page of each list the role can open
+  const loanOfficer = role.startsWith("mlo");
+  const inner = ["/knowledge", "/wiki", "/documents", "/announcements", "/compliance", "/compliance?tab=training", "/help", ...(loanOfficer ? [] : ["/employees"]),
+    ...(["superadmin", "opsadmin", "hradmin"].includes(role) ? ["/onboarding", "/admin/access", "/admin/access?tab=profiles", "/admin/access?tab=types", "/admin/workflows", "/wiki/manage", "/announcements/manage"] : []),
+    ...(role === "superadmin" ? ["/admin/system", "/admin/audit"] : [])];
+  for (const p of inner) { await check(page, role, p); pages++; }
+  for (const list of ["/employees", "/wiki", "/documents", "/announcements", "/onboarding"]) {
+    if (loanOfficer && list === "/employees") continue;
+    if (list === "/onboarding" && !inner.includes("/onboarding")) continue;
     await page.goto(BASE + list);
     await settled(page);
     const first = await page.$("main table tbody a, main article h2 a");
@@ -85,10 +92,15 @@ for (const role of ROLES) {
   }
   await check(page, role, "/profile"); pages++;
   // pages outside the role's navigation must show the restricted notice, not data
-  for (const p of ["/finance", "/admin", "/admin/audit", "/mortgage", "/admin/security"]) {
-    if (links.includes(p)) continue;
+  const expectedNav = { superadmin: "Home|People|Knowledge|Admin", founder: "Home|People|Knowledge", opsadmin: "Home|People|Knowledge|Admin", hradmin: "Home|People|Knowledge|Admin", mlo: "Home|My Profile|Knowledge", mlo2: "Home|My Profile|Knowledge" }[role];
+  const labels = (await page.$$eval("nav.nav a", (as) => as.map((a) => a.textContent.trim()))).join("|");
+  if (labels !== expectedNav) note(`[${role}] navigation is "${labels}", expected "${expectedNav}"`);
+  // hidden areas must stay closed to people without the permission, by direct URL
+  const closed = { founder: ["/admin", "/admin/access", "/admin/security", "/admin/audit"], opsadmin: ["/finance", "/mortgage", "/admin/security", "/admin/audit", "/admin/system"], hradmin: ["/finance", "/admin/audit"],
+    mlo: ["/finance", "/admin", "/admin/access", "/admin/audit", "/admin/security", "/onboarding", "/approvals"], mlo2: ["/finance", "/admin", "/admin/audit"] }[role] ?? [];
+  for (const p of closed) {
     const body = await check(page, role, p);
-    if (!/Access restricted/.test(body)) note(`[${role}] ${p} is not in the navigation but rendered content`);
+    if (!/Access restricted/.test(body)) note(`[${role}] ${p} rendered content without permission`);
   }
   ok(`${pages} pages rendered without errors; restricted pages blocked`);
   await ctx.close();
@@ -112,9 +124,10 @@ const stamp = Date.now().toString(36);
   await page.fill("#f-last_name", `Tester-${stamp}`);
   await page.fill("#f-work_email", "synthetic.mlo@key2nesthomeloans.com"); // duplicate on purpose
   await page.fill("#f-designation", "Mortgage Loan Originator");
-  await page.selectOption("#f-department", "Sales");
-  if (await page.$("#f-job_category") || await page.$("#f-manager_id")) note("employee form still shows Job category or Reporting manager");
+  for (const hidden of ["job_category", "manager_id", "department", "preferred_name", "responsibilities"]) if (await page.$(`#f-${hidden}`)) note(`employee form still shows ${hidden}`);
   await page.selectOption("#f-record_group", "loan_officer");
+  if (!(await page.$("#f-nmls_id"))) note("NMLS ID is not offered for a Loan Officer");
+  await page.screenshot({ path: `${SHOTS}/employee-create.png` });
   await page.fill("#f-joining_date", "2027-02-01");
   await page.click("[role=dialog] button[type=submit]");
   await page.waitForSelector("[role=dialog] >> text=already exists");
@@ -126,10 +139,11 @@ const stamp = Date.now().toString(36);
   const profile = await page.locator("main").innerText();
   const code = profile.match(/K2N-E-\d{4}/)?.[0];
   if (!code) note("new employee profile does not show an Employee ID");
-  if (!/Collect signed onboarding documents/.test(profile)) note("new employee profile does not show generated onboarding stages");
+  if (!/1A · Company email/.test(profile) || !/10 · Funding walkthrough/.test(profile)) note("new employee profile does not show the SOP onboarding steps");
+  if (!/no portal access/i.test(profile)) note("a new employee appears to have portal access");
   if (!/BSA\/AML Training/.test(profile)) note("new employee profile does not show the initial training record");
   ok(`employee created through the form → ${code}, onboarding + training generated`);
-  await page.screenshot({ path: `${SHOTS}/03-employee-profile.png`, fullPage: true });
+  await page.screenshot({ path: `${SHOTS}/employee-profile.png`, fullPage: true });
   const empUrl = page.url();
   // edit → dependent views
   await page.click("text=Edit employee");
@@ -146,13 +160,13 @@ const stamp = Date.now().toString(36);
   await page.click("text=Open workflow");
   await page.waitForURL(/\/onboarding\//);
   await settled(page);
-  await page.screenshot({ path: `${SHOTS}/04-onboarding.png`, fullPage: true });
-  await page.locator(".stage", { hasText: "Collect signed onboarding documents" }).getByRole("button", { name: "Complete" }).click();
-  await page.fill("[role=dialog] textarea", "Documents filed (browser test)");
+  await page.screenshot({ path: `${SHOTS}/onboarding.png`, fullPage: true });
+  await page.locator(".stage", { hasText: "1B · NMLS sponsorship" }).getByRole("button", { name: "Done", exact: true }).click();
+  await page.fill("[role=dialog] textarea", "Approved in every state (browser test)");
   await page.click("[role=dialog] >> text=Confirm");
   await page.waitForSelector("[role=dialog]", { state: "detached" });
-  await page.waitForFunction(() => /Verify NMLS record and request sponsorship[\s\S]{0,200}ready/i.test(document.querySelector("main").innerText));
-  ok("completing a stage unblocked its dependent stage");
+  await page.waitForFunction(() => { const el = [...document.querySelectorAll(".stage")].find((x) => x.innerText.includes("6 · Lender introductions")); return el && el.classList.contains("ready"); });
+  ok("completing 1B opened step 6, as the SOP requires");
   // document upload through the form
   await page.goto(BASE + "/documents?new=1");
   await page.waitForSelector("[role=dialog]");
@@ -180,6 +194,20 @@ const stamp = Date.now().toString(36);
   await page.click("[role=dialog] >> text=Confirm");
   await page.waitForFunction(() => !/Indigo/.test(document.querySelector("#access").innerText));
   ok("individual document access entry added and removed");
+  // the standard way to add a document: a link to the file in Google Drive
+  await page.goto(BASE + "/documents?link=1");
+  await page.waitForSelector("[role=dialog]");
+  await page.selectOption("#f-folder_id", folder);
+  await page.fill("#f-title", `Browser link ${stamp}`);
+  await page.fill("#f-url", "not-a-link");
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForSelector("[role=dialog] >> text=Google Drive or Google Docs link");
+  await page.fill("#f-url", "https://drive.google.com/file/d/SYNTHETIC-EXAMPLE/view");
+  await page.click("[role=dialog] button[type=submit]");
+  await page.waitForURL(/\/documents\/[0-9a-f-]{36}$/);
+  await settled(page);
+  if (!(await page.locator("main").innerText()).includes("Open in Google Drive")) note("a link document does not offer Open in Google Drive");
+  ok("document added as a Google Drive link (invalid address refused)");
   await page.screenshot({ path: `${SHOTS}/05-document.png` });
   // logout
   await page.click('button[aria-label^="Account menu"]');
@@ -228,7 +256,7 @@ const stamp = Date.now().toString(36);
 // ── 3b. Security administration through the real UI ──
 {
   const { ctx, page } = await session("superadmin", { deviceScaleFactor: 2 });
-  await page.goto(BASE + "/admin?tab=profiles");
+  await page.goto(BASE + "/admin/access?tab=profiles");
   await settled(page);
   await page.screenshot({ path: `${SHOTS}/11-security-profiles.png`, fullPage: true });
   await page.click("text=New profile");
@@ -285,14 +313,14 @@ const stamp = Date.now().toString(36);
 // ── 4. Mobile ──
 {
   const { ctx, page } = await session("opsadmin", { ...devices["iPhone 13"] });
-  for (const p of ["/", "/employees", "/tasks", "/wiki", "/documents", "/compliance", "/mortgage", "/admin/workflows"]) await check(page, "mobile", p);
+  for (const p of ["/", "/employees", "/knowledge", "/wiki", "/documents", "/compliance", "/admin", "/admin/workflows"]) await check(page, "mobile", p);
   await page.goto(BASE + "/");
   await settled(page);
   await page.screenshot({ path: `${SHOTS}/07-mobile-dashboard.png` });
   await page.click('button[aria-label="Open navigation"]');
   await page.waitForSelector(".sidebar.open");
   await page.screenshot({ path: `${SHOTS}/08-mobile-nav.png` });
-  await page.click(".sidebar.open >> text=Employees");
+  await page.click(".sidebar.open >> text=People");
   await page.waitForURL(/\/employees/);
   await settled(page);
   if (await page.$(".sidebar.open")) note("mobile drawer stayed open after navigation");
@@ -302,20 +330,27 @@ const stamp = Date.now().toString(36);
   ok("mobile: pages fit the viewport, drawer navigation and forms work");
   await ctx.close();
 }
-// ── 5. The four approved profiles: Home and one characteristic page each ──
-for (const [role, label, extra] of [["superadmin", "super-admin", "/admin?tab=profiles"], ["founder", "founder", "/finance"], ["opsadmin", "admin", "/employees"], ["mlo", "loan-officer", "/employees"]]) {
+// ── 5. The four primary areas, and Home for each approved profile ──
+{
+  const { ctx, page } = await session("superadmin", { deviceScaleFactor: 2 });
+  for (const [path, name] of [["/", "area-home"], ["/employees", "area-people"], ["/knowledge", "area-knowledge"], ["/admin", "area-admin"], ["/compliance", "people-licensing"], ["/admin/access?tab=types", "admin-employee-types"]]) {
+    await page.goto(BASE + path);
+    await settled(page);
+    await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+  }
+  await ctx.close();
+}
+for (const [role, label] of [["superadmin", "super-admin"], ["founder", "founder"], ["opsadmin", "admin"], ["mlo", "loan-officer"]]) {
   const { ctx, page } = await session(role, { deviceScaleFactor: 2 });
   await settled(page);
   const text = await page.locator("main").innerText();
-  if (!/Welcome,/.test(text) || !/What you can do here/.test(text)) note(`[${role}] Home does not introduce the portal`);
-  if (/Active employees|Renewals due|Open reconciliation|Stages awaiting action/.test(text)) note(`[${role}] Home still shows departmental statistics`);
+  if (!/Welcome to Key2Nest/.test(text) || !/Company announcements/.test(text)) note(`[${role}] Home is not the landing page`);
+  if (/Active employees|Renewals due|Open reconciliation|next tasks|training requirements/i.test(text)) note(`[${role}] Home still shows operational content`);
   await page.screenshot({ path: `${SHOTS}/home-${label}.png`, fullPage: true });
-  await page.goto(BASE + extra);
-  await settled(page);
-  await page.screenshot({ path: `${SHOTS}/page-${label}.png` });
+  if (role === "mlo") { await page.goto(BASE + "/profile"); await settled(page); await page.screenshot({ path: `${SHOTS}/my-profile-loan-officer.png`, fullPage: true }); }
   await ctx.close();
 }
-ok("Home introduces the portal for all four profiles, with no departmental statistics");
+ok("Home is a landing page for all four profiles");
 
 await browser.close();
 writeFileSync(`${SHOTS}/result.json`, JSON.stringify({ problems }, null, 2));

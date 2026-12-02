@@ -11,7 +11,10 @@ export async function loadSecurity(db: Db, user: SessionUser, employeeId: string
   const account = await userForEmployee(db, employeeId);
   const profiles = (await listProfiles(db)).filter((p) => p.assignable).map((p) => ({ value: p.key, label: p.name }));
   const grantable = (await q<{ p: string }>(db, "select module || '.' || action as p from permission_catalog where app_can_grant(module, action)")).map((r) => r.p);
-  return { account, profiles, grantable, access: account ? await effectiveAccess(db, user, account.id) : null };
+  const suggestion = (await q<{ s: string | null }>(db, "select t.suggested_profile as s from employees e join employee_types t on t.key = e.record_group where e.id = $1", [employeeId]))[0]?.s ?? null;
+  // A suggestion only pre-selects the list when the administrator is allowed to assign that profile.
+  const suggested = suggestion && profiles.some((p) => p.value === suggestion) ? suggestion : null;
+  return { account, profiles, grantable, suggested, access: account ? await effectiveAccess(db, user, account.id) : null };
 }
 
 export function SecurityPanel({ s, user, employeeId }: { s: NonNullable<Awaited<ReturnType<typeof loadSecurity>>>; user: SessionUser; employeeId: string }) {
@@ -32,10 +35,10 @@ export function SecurityPanel({ s, user, employeeId }: { s: NonNullable<Awaited<
         <p className="muted">This employee has <b>no portal access</b>. Creating an employee never grants access automatically.</p>
         {edit && s.profiles.length > 0 && (
           <FormButton label="Enable portal access" variant="primary" spec={{ title: "Enable portal access", url: "/api/access/users", extra: { employee_id: employeeId }, success: "Portal account created.",
-            intro: "The account uses the employee's work email. Leave it pending until identity and profile have been approved.",
+            intro: s.suggested ? "The profile shown is a suggestion based on the Employee Type. Confirm or change it. Leave the account pending until identity and profile have been approved." : "Leave the account pending until identity and profile have been approved.",
             fields: [{ name: "role", label: "Security profile", type: "select", options: s.profiles, required: true },
               { name: "status", label: "Status", type: "select", required: true, options: [{ value: "pending", label: "Pending approval (no access yet)" }, { value: "active", label: "Active (approved)" }] }] }}
-            initial={{ status: "pending" }} />
+            initial={{ status: "pending", role: s.suggested ?? "" }} />
         )}
         {edit && s.profiles.length === 0 && <p className="small muted">You are not authorised to assign a security profile to this employee.</p>}
       </section>

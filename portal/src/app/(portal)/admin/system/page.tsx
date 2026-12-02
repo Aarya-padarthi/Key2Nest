@@ -18,7 +18,7 @@ export default async function System({ searchParams }: { searchParams: Search })
   const notif = d.integrations.find((i) => i.key === "notifications_email");
   return (
     <>
-      <PageHead title="System & Integrations" description="Actual connection state of every integration. Nothing is reported as connected unless it is." />
+      <PageHead title="System & integrations" crumbs={[{ label: "Admin", href: "/admin" }]} description="Actual connection state of every integration. Nothing is reported as connected unless it is." />
       <Tabs base="/admin/system" tabs={tabs} current={tab} />
       <div className="stack">
         {tab === "integrations" && <>

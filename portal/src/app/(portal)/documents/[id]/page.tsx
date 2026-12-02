@@ -25,14 +25,14 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
   const previewable = ["application/pdf", "image/png", "image/jpeg", "text/plain"].includes(d.mime_type);
   return (
     <>
-      <PageHead title={d.title} crumbs={[{ label: "Documents", href: "/documents" }, ...(d.folder_visible ? [{ label: d.folder_path.split("/").pop()!, href: `/documents?folder=${d.folder_id}` }] : [])]} description={d.description ?? undefined}
+      <PageHead title={d.title} crumbs={[{ label: "Knowledge", href: "/knowledge" }, { label: "Documents", href: "/documents" }, ...(d.folder_visible ? [{ label: d.folder_path.split("/").pop()!, href: `/documents?folder=${d.folder_id}` }] : [])]} description={d.description ?? undefined}
         actions={<>
-          <a className="btn primary" href={`${file}?download=1`}>Download</a>
-          {previewable && <a className="btn" href={file} target="_blank" rel="noopener noreferrer">Open</a>}
+          {d.is_link ? <a className="btn primary" href={file} target="_blank" rel="noopener noreferrer">Open in Google Drive</a> : <a className="btn primary" href={`${file}?download=1`}>Download</a>}
+          {!d.is_link && previewable && <a className="btn" href={file} target="_blank" rel="noopener noreferrer">Open</a>}
           {edit && <FormButton label="Edit details" spec={{ title: "Edit document details", url: `/api/documents/${d.id}`, method: "PATCH", extra: { version: d.version }, success: "Document details updated.",
             fields: [{ name: "title", label: "Title", required: true, wide: true }, { name: "category", label: "Category" }, { name: "description", label: "Description", type: "textarea" },
               { name: "restricted", label: "Restricted document", type: "checkbox", wide: true, help: "visible only to the uploader, document managers and named people" }] }} initial={d} />}
-          {edit && <FormButton label="Upload new version" spec={{ title: "Upload new version", url: `/api/documents/${d.id}/replace`, multipart: true, extra: { version: d.version }, submitLabel: "Upload", success: "New version uploaded. Earlier versions are retained.",
+          {edit && !d.is_link && <FormButton label="Upload new version" spec={{ title: "Upload new version", url: `/api/documents/${d.id}/replace`, multipart: true, extra: { version: d.version }, submitLabel: "Upload", success: "New version uploaded. Earlier versions are retained.",
             fields: [{ name: "file", label: "Replacement file", type: "file", required: true, wide: true }] }} />}
           {edit && !d.pending_archive && <ActionButton spec={{ label: "Request archive", variant: "danger", url: `/api/documents/${d.id}/archive-request`, prompt: { name: "reason", label: "Reason for archiving", required: true }, success: "Archive request submitted for approval." }} />}
         </>} />
@@ -42,8 +42,8 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
       {d.pending_archive && <div className="notice warn" style={{ marginBottom: 14 }}>An archive request is pending approval.</div>}
       <div className="grid cols-main">
         <section className="card">
-          <h2>Preview</h2>
-          {d.mime_type === "application/pdf" || d.mime_type === "text/plain" ? <iframe className="preview" src={file} title={`Preview of ${d.title}`} />
+          <h2>{d.is_link ? "Google Drive document" : "Preview"}</h2>
+          {d.is_link ? <div className="empty"><b>Kept in Google Drive</b>This entry is a link. Opening it takes you to the file in Drive, where Drive&rsquo;s own sharing settings also apply.</div> : d.mime_type === "application/pdf" || d.mime_type === "text/plain" ? <iframe className="preview" src={file} title={`Preview of ${d.title}`} />
             /* eslint-disable-next-line @next/next/no-img-element -- authorised, non-cacheable file route */
             : d.mime_type.startsWith("image/") ? <img className="preview-img" src={file} alt={`Preview of ${d.title}`} />
             : <div className="empty"><b>No preview for this file type</b>Download the file to open it.</div>}
@@ -52,18 +52,16 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
           <section className="card">
             <h2>Details</h2>
             <dl className="dl">
-              <dt>Folder</dt><dd>{d.folder_visible ? <Link href={`/documents?folder=${d.folder_id}`}>{d.folder_path}</Link> : d.folder_path}</dd>
+              <dt>Area</dt><dd>{d.folder_visible ? <Link href={`/documents?folder=${d.folder_id}`}>{d.folder_path}</Link> : d.folder_path}</dd>
               <dt>Category</dt><dd>{d.category ?? "—"}</dd>
-              <dt>File</dt><dd>{d.file_name} · {(d.size_bytes / 1024).toFixed(1)} KB</dd>
-              <dt>Current version</dt><dd>v{d.current_version}</dd>
-              <dt>Storage</dt><dd>{d.storage_provider === "local_synthetic" ? "Synthetic repository" : "Google Drive"}</dd>
-              <dt>Stable reference</dt><dd className="small">{d.id}</dd>
+              {!d.is_link && <><dt>File</dt><dd>{d.file_name} · {(d.size_bytes / 1024).toFixed(1)} KB</dd><dt>Version</dt><dd>v{d.current_version}</dd></>}
+              <dt>Kept in</dt><dd>{d.is_link ? "Google Drive (linked)" : "Portal development repository"}</dd>
             </dl>
           </section>
-          <section className="card">
+          {!d.is_link && <section className="card">
             <h2>Version history</h2>
             <ul className="list">{versions.map((v) => <li key={v.version_no}><a href={`${file}?v=${v.version_no}&download=1`}>v{v.version_no} · {v.file_name}</a><span className="small muted nowrap">{v.uploaded_by_name ?? "—"} · {fmt("datetime", v.uploaded_at)}</span></li>)}</ul>
-          </section>
+          </section>}
           {manageable && data.l && (
             <section className="card" id="access">
               <div className="spread"><h2>Individual access</h2>

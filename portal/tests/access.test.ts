@@ -177,7 +177,7 @@ describe("AC7 — confidential personnel records", () => {
     // A Partner / Founder sees a Loan Officer's professional profile, with the confidential part withheld.
     const html = await (await founder.raw(`/employees/${await empId("mlo")}`)).text();
     expect(html).toContain("Harper");
-    expect(html).toContain("Restricted");
+    for (const hidden of ["Confidential personnel", "Personal email", "Emergency contact"]) expect(html, hidden).not.toContain(hidden);
     expect(html).not.toContain("harper@example.invalid");
     expect(html).not.toContain("Synthetic Signed Offer Letter");
   });

@@ -103,6 +103,8 @@ export type FieldDef = {
   wide?: boolean;
   /** Omit this field from the payload when editing (identity fields). */
   createOnly?: boolean;
+  /** Show (and send) this field only while another field has one of these values. */
+  showIf?: { field: string; in: string[] };
 };
 
 type Values = Record<string, unknown>;
@@ -133,7 +135,7 @@ function toPayload(f: FieldDef, v: unknown): unknown {
 export function Fields({ fields, values, set, errors }: { fields: FieldDef[]; values: Values; set: (name: string, v: unknown) => void; errors: Record<string, string> }) {
   return (
     <div className="form-grid">
-      {fields.map((f) => {
+      {fields.filter((f) => !f.showIf || f.showIf.in.includes(String(values[f.showIf.field] ?? ""))).map((f) => {
         const err = errors[f.name];
         const common = { id: `f-${f.name}`, name: f.name, "aria-invalid": err ? true : undefined, "aria-describedby": err ? `e-${f.name}` : undefined, required: f.required };
         const v = values[f.name];
@@ -230,7 +232,7 @@ export function FormModal({ spec, initial, onClose }: { spec: FormSpec; initial?
         data = await apiFetch(spec.url, { method: "POST", form });
       } else {
         const payload: Values = { ...(spec.extra ?? {}) };
-        for (const f of fields) payload[f.name] = toPayload(f, values[f.name]);
+        for (const f of fields) if (!f.showIf || f.showIf.in.includes(String(values[f.showIf.field] ?? ""))) payload[f.name] = toPayload(f, values[f.name]);
         data = await apiFetch(spec.url, { method: spec.method ?? "POST", body: payload });
       }
       toast(spec.success ?? "Saved.");
@@ -367,7 +369,7 @@ export function Badge({ value }: { value: unknown }) {
 const fill = (tpl: string, row: Row) => tpl.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(String(row[k] ?? "")));
 
 export function DataTable({
-  columns, rows, searchKeys, filters, edit, actions, empty, exportHref, toolbar,
+  columns, rows, searchKeys, filters, edit, actions, empty, exportHref, toolbar, compact,
 }: {
   columns: Column[];
   rows: Row[];
@@ -378,6 +380,8 @@ export function DataTable({
   empty?: string;
   exportHref?: string;
   toolbar?: ReactNode;
+  /** Short lists inside a profile: no search bar or counters. */
+  compact?: boolean;
 }) {
   const [term, setTerm] = useState("");
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
@@ -405,7 +409,7 @@ export function DataTable({
   const hasActions = Boolean(edit || actions?.length);
   return (
     <div className="card flush">
-      <div className="table-tools">
+      {!compact && <div className="table-tools">
         <input type="search" aria-label="Search this table" placeholder="Search…" value={term} onChange={(e) => setTerm(e.target.value)} />
         {filters?.map((f) => {
           const opts = f.options ?? [...new Set(rows.map((r) => String(r[f.key] ?? "")).filter(Boolean))].sort().map((v) => ({ value: v, label: v.replace(/_/g, " ") }));
@@ -419,9 +423,9 @@ export function DataTable({
         <span className="muted small" style={{ marginLeft: "auto" }} aria-live="polite">{view.length} of {rows.length}</span>
         {exportHref && <a className="btn sm" href={exportHref}>Export CSV</a>}
         {toolbar}
-      </div>
+      </div>}
       {view.length === 0 ? (
-        <div className="empty"><b>{rows.length ? "No matching records" : "Nothing here yet"}</b>{rows.length ? "Adjust the search or filters." : empty ?? "Records will appear here once they are added."}</div>
+        compact ? <p className="muted" style={{ margin: 0, padding: "14px 18px" }}>{empty ?? "Nothing recorded yet."}</p> : <div className="empty"><b>{rows.length ? "No matching records" : "Nothing here yet"}</b>{rows.length ? "Adjust the search or filters." : empty ?? "Records will appear here once they are added."}</div>
       ) : (
         <div className="table-wrap">
           <table>

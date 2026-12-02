@@ -11,7 +11,7 @@ export default async function NewArticle() {
   const l = await run((db) => lookups(db));
   return (
     <>
-      <PageHead title="New article" crumbs={[{ label: "K2N Wiki", href: "/wiki" }]} description="New articles start as drafts and are published only after approval." />
+      <PageHead title="New article" crumbs={[{ label: "Knowledge", href: "/knowledge" }, { label: "Articles", href: "/wiki" }]} description="New articles start as drafts and are published only after approval." />
       <WikiEditor categories={l.categories} />
     </>
   );

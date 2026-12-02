@@ -19,7 +19,8 @@ export const employeeInput = z.object({
   work_email: z.email("Enter a valid email").trim().toLowerCase().max(200),
   work_phone: zOptText(40),
   designation: zText(120),
-  department: zText(80),
+  /** Retained for future use; not entered on forms. */
+  department: zOptText(80),
   /** Retained for future use; no longer entered on forms. Still accepted when supplied. */
   job_category: z.union([z.enum(JOB_CATEGORIES), z.literal(""), z.null()]).optional().transform((v) => v || null),
   manager_id: zOptId,
@@ -46,7 +47,7 @@ export const personnelInput = z.object({
 
 export type EmployeeRow = {
   id: string; employee_code: string; first_name: string; last_name: string; preferred_name: string | null;
-  work_email: string; work_phone: string | null; designation: string; department: string; job_category: string | null;
+  work_email: string; work_phone: string | null; designation: string; department: string | null; job_category: string | null;
   manager_id: string | null; manager_name: string | null; record_group: string; employee_type: string | null; joining_date: string | null; employment_status: string;
   nmls_id: string | null; responsibilities: string | null; personnel_folder_id: string | null; version: number;
   created_at: string; updated_at: string; archived_at: string | null;
@@ -231,4 +232,23 @@ export async function archiveEmployee(db: Db, user: SessionUser, id: string) {
 export async function employeeHistory(db: Db, id: string) {
   return q<{ id: string; at: string; actor_label: string | null; action: string; summary: string; changes: unknown }>(
     db, "select id::text, at, actor_label, action, summary, changes from audit_log where entity_type = 'employee' and entity_id = $1 order by at desc limit 100", [id]);
+}
+
+/**
+ * Marks an employee as having left when no offboarding workflow applies to them (or after it has
+ * finished). Becoming inactive revokes the person's portal access in the database, whatever their
+ * employee type or security profile.
+ */
+export async function markLeft(db: Db, user: SessionUser, id: string) {
+  if (!can(user, "employees.archive")) throw forbidden();
+  const e = await one<{ employee_code: string; employment_status: string; record_group: string }>(db, "select employee_code, employment_status, record_group from employees where id = $1 and archived_at is null", [id]);
+  if (!e) throw notFound("Employee");
+  if (id === user.employeeId) throw forbidden("You cannot mark your own record as left.");
+  if (e.employment_status === "inactive") throw conflict("This employee is already inactive.");
+  const ok = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [e.record_group]);
+  if (!ok?.ok) throw forbidden("You can view this record but are not authorised to change it.");
+  const open = await one(db, "select 1 from onboarding_instances where employee_id = $1 and kind = 'offboarding' and status = 'in_progress'", [id]);
+  if (open) throw conflict("Offboarding steps are still in progress. Complete them first.");
+  await db.query("select finish_offboarding($1)", [id]);
+  await audit(db, user, "employee.left", "employee", id, `Marked ${e.employee_code} as inactive; portal access revoked`);
 }

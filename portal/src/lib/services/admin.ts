@@ -84,6 +84,8 @@ export const templateInput = z.object({
 export const stageInput = z.object({
   stage_key: z.string().trim().regex(/^[a-z0-9_]{2,40}$/, "Use lowercase letters, digits and underscores"),
   name: zText(120), description: z.string().trim().max(1000).nullish().transform((v) => v || null), owner_role: zText(40),
+  /** Named owner shown on the step (a person, team or role). Independent of who is permitted to update it. */
+  owner_label: z.string().trim().max(120).nullish().transform((v) => v || null), in_cleared: z.boolean().default(false),
   sort: z.number().int().min(0).max(999).default(0), depends_on: z.array(z.string()).default([]),
   due_offset_days: z.number().int().min(0).max(365).nullish().transform((v) => v ?? null),
   required_documents: z.array(z.string().trim().min(1).max(120)).default([]),
@@ -92,7 +94,7 @@ export const stageInput = z.object({
 
 export async function listTemplates(db: Db) {
   const templates = await q<{ id: string; name: string; kind: string; applies_to: string[]; applies_to_types: string[]; is_active: boolean; config_status: string; version: number }>(db, "select * from workflow_templates order by kind, name");
-  const stages = await q<{ id: string; template_id: string; stage_key: string; name: string; description: string | null; owner_role: string; sort: number; depends_on: string[]; due_offset_days: number | null; required_documents: string[]; completion_criteria: string | null; is_active: boolean; version: number }>(db, "select * from workflow_template_stages order by sort, name");
+  const stages = await q<{ id: string; template_id: string; stage_key: string; name: string; description: string | null; owner_role: string; sort: number; owner_label: string | null; in_cleared: boolean; depends_on: string[]; due_offset_days: number | null; required_documents: string[]; completion_criteria: string | null; is_active: boolean; version: number }>(db, "select * from workflow_template_stages order by sort, name");
   return templates.map((t) => ({ ...t, stages: stages.filter((s) => s.template_id === t.id) }));
 }
 

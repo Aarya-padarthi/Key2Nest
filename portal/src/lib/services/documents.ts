@@ -14,7 +14,7 @@ export type Doc = {
   id: string; folder_id: string; folder_path: string; title: string; category: string | null; description: string | null;
   storage_provider: string; current_version: number; version: number; created_at: string; updated_at: string; archived_at: string | null;
   file_name: string; mime_type: string; size_bytes: number; uploaded_at: string; uploaded_by_name: string | null; pending_archive: boolean;
-  restricted: boolean; folder_visible: boolean;
+  restricted: boolean; folder_visible: boolean; is_link: boolean;
 };
 
 /** Only folders the caller may open are returned (database policy: documents.view AND the owning module). */
@@ -25,7 +25,7 @@ export async function listFolders(db: Db) {
      from folders f order by f.path`);
 }
 
-const DOC = `select d.id, d.folder_id, doc_folder_path(d.id) as folder_path, d.restricted, (f.id is not null) as folder_visible, d.title, d.category, d.description, d.storage_provider, d.current_version,
+const DOC = `select d.id, d.folder_id, doc_folder_path(d.id) as folder_path, d.restricted, (f.id is not null) as folder_visible, (d.storage_provider = 'google_drive') as is_link, d.title, d.category, d.description, d.storage_provider, d.current_version,
   d.version, d.created_at, d.updated_at, d.archived_at, v.file_name, v.mime_type, v.size_bytes::int, v.uploaded_at,
   (select display_name from user_directory u where u.id = v.uploaded_by) as uploaded_by_name,
   exists (select 1 from archive_requests r where r.document_id = d.id and r.status = 'pending') as pending_archive
@@ -162,6 +162,11 @@ export async function readDocumentFile(db: Db, user: SessionUser, id: string, ve
     `select v.storage_ref, v.file_name, v.mime_type, d.storage_provider, d.title from documents d
      join document_versions v on v.document_id = d.id and v.version_no = coalesce($2, d.current_version) where d.id = $1`, [id, versionNo ?? null]);
   if (!v) throw notFound("Document");
+  if (v.storage_provider === "google_drive") {
+    // A link document: the file stays in Google Drive, where Drive's own sharing rules also apply.
+    await audit(db, user, "document.open", "document", id, `Opened Drive link "${v.title}"`);
+    return { redirect: v.storage_ref as string };
+  }
   const data = await storageFor(v.storage_provider).get(v.storage_ref);
   await audit(db, user, "document.open", "document", id, `Opened document "${v.title}"`);
   return { data, fileName: v.file_name, mimeType: v.mime_type, inline: ALLOWED_TYPES[v.mime_type]?.inline ?? false };
@@ -248,4 +253,29 @@ export async function removeDocumentAccess(db: Db, user: SessionUser, id: string
   const gone = await db.query("delete from document_access where document_id = $1 and user_id = $2", [id, i.user_id]);
   if (!gone.rowCount) throw notFound("Access entry");
   await audit(db, user, "document.access_removed", "document", id, `Removed an individual access entry on "${doc.title}"`, { user_id: i.user_id });
+}
+
+// ───────── Link to a Google Drive file (the standard for business documents) ─────────
+const DRIVE_URL = /^https:\/\/(drive|docs)\.google\.com\/[^\s]+$/;
+const driveLinkInput = metaInput.extend({ url: z.string().trim().max(500).regex(DRIVE_URL, "Enter a Google Drive or Google Docs link (https://drive.google.com/… or https://docs.google.com/…)") });
+
+/**
+ * Registers a document by reference. Nothing is copied: the portal stores the link, its
+ * classification and who may see it. No connection to Google Drive is made, and the file's
+ * Drive permissions are neither read nor changed.
+ */
+export async function addDocumentLink(db: Db, user: SessionUser, raw: unknown) {
+  if (!can(user, "documents.create")) throw forbidden();
+  const i = driveLinkInput.parse(raw);
+  const folder = await one<{ id: string; path: string }>(db, "select id, path from folders where id = $1", [i.folder_id]);
+  if (!folder) throw forbidden("You do not have access to this folder.");
+  const doc = await one<{ id: string }>(db,
+    "insert into documents (folder_id, title, category, description, storage_provider, created_by, restricted) values ($1,$2,$3,$4,'google_drive',$5,$6) returning id",
+    [folder.id, i.title, i.category, i.description, user.id, i.restricted ?? false]);
+  if (!doc) throw forbidden();
+  await db.query(
+    "insert into document_versions (document_id, version_no, storage_ref, file_name, mime_type, size_bytes, sha256, uploaded_by) values ($1,1,$2,'Google Drive link','text/uri-list',0,$3,$4)",
+    [doc.id, i.url, createHash("sha256").update(i.url).digest("hex"), user.id]);
+  await audit(db, user, "create", "document", doc.id, `Added Drive link "${i.title}" to ${folder.path}`);
+  return doc;
 }

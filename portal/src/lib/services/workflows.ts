@@ -27,8 +27,8 @@ export async function startWorkflow(db: Db, user: SessionUser, employeeId: strin
     [employeeId, tpl.id, kind]);
   if (!inst) return null; // already started
   await db.query(
-    `insert into onboarding_stages (instance_id, employee_id, stage_key, name, description, owner_role, sort, depends_on, required_documents, completion_criteria, due_date)
-     select $1, $2, stage_key, name, description, owner_role, sort, depends_on, required_documents, completion_criteria,
+    `insert into onboarding_stages (instance_id, employee_id, stage_key, name, description, owner_role, owner_label, in_cleared, sort, depends_on, required_documents, completion_criteria, due_date)
+     select $1, $2, stage_key, name, description, owner_role, owner_label, in_cleared, sort, depends_on, required_documents, completion_criteria,
        case when due_offset_days is null then null
             else (case when $4 = 'onboarding' then coalesce($3::date, current_date) else current_date end) + due_offset_days end
      from workflow_template_stages where template_id = $5 and is_active`,
@@ -52,11 +52,13 @@ export async function advance(db: Db, user: SessionUser, instanceId: string) {
 }
 
 const TRANSITIONS: Record<string, { from: string[]; to: string }> = {
-  start: { from: ["ready"], to: "in_progress" },
-  complete: { from: ["ready", "in_progress"], to: "completed" },
-  exception: { from: ["ready", "in_progress"], to: "exception" },
+  start: { from: ["ready", "waiting"], to: "in_progress" },
+  // Waiting: on the MLO, a lender or NMLS (onboarding tracker status).
+  wait: { from: ["ready", "in_progress"], to: "waiting" },
+  complete: { from: ["ready", "in_progress", "waiting"], to: "completed" },
+  exception: { from: ["ready", "in_progress", "waiting"], to: "exception" },
   resolve: { from: ["exception"], to: "in_progress" },
-  skip: { from: ["blocked", "ready", "in_progress", "exception"], to: "skipped" },
+  skip: { from: ["blocked", "ready", "in_progress", "waiting", "exception"], to: "skipped" },
 };
 
 export async function stageAction(
@@ -77,7 +79,7 @@ export async function stageAction(
   const done = t.to === "completed";
   const row = await one(db,
     `update onboarding_stages set status = $3, version = version + 1, updated_at = now(),
-       exception_note = case when $3 = 'exception' or $3 = 'skipped' then $4 when $3 = 'in_progress' then null else exception_note end,
+       exception_note = case when $3 in ('exception','skipped','waiting') then $4 when $3 = 'in_progress' then null else exception_note end,
        completion_note = case when $5 then $4 else completion_note end,
        completed_by = case when $5 then $6::uuid else completed_by end,
        completed_at = case when $5 then now() else completed_at end
@@ -85,7 +87,7 @@ export async function stageAction(
     [stageId, input.version, t.to, input.note ?? null, done, user.id]);
   if (!row) throw stale();
   // The linked task mirrors the stage so nobody maintains a second tracker.
-  const taskStatus = { completed: "done", skipped: "cancelled", in_progress: "in_progress", exception: "blocked" }[t.to];
+  const taskStatus = { completed: "done", skipped: "cancelled", in_progress: "in_progress", waiting: "in_progress", exception: "blocked" }[t.to];
   await db.query(
     `update tasks set status = $2, version = version + 1, updated_at = now(),
        completed_at = case when $2 = 'done' then now() else null end,
@@ -99,6 +101,7 @@ export async function stageAction(
 
 export type StageRow = {
   id: string; instance_id: string; employee_id: string; stage_key: string; name: string; description: string | null; owner_role: string; owner_name: string;
+  owner_label: string | null; in_cleared: boolean;
   depends_on: string[]; required_documents: string[]; completion_criteria: string | null; due_date: string | null; status: string;
   exception_note: string | null; completion_note: string | null; completed_at: string | null; completed_by_name: string | null; version: number;
 };
@@ -111,7 +114,7 @@ export async function getOnboarding(db: Db, employeeId: string) {
     `select i.id, i.kind, i.status, t.name as workflow, t.config_status, i.started_at, i.completed_at
      from onboarding_instances i join workflow_templates t on t.id = i.template_id where i.employee_id = $1 order by i.started_at`, [employeeId]);
   const stages = await q<StageRow>(db,
-    `select s.id, s.instance_id, s.employee_id, s.stage_key, s.name, s.description, s.owner_role, s.depends_on, s.required_documents, s.completion_criteria,
+    `select s.id, s.instance_id, s.employee_id, s.stage_key, s.name, s.description, s.owner_role, s.owner_label, s.in_cleared, s.depends_on, s.required_documents, s.completion_criteria,
        s.due_date::text as due_date, s.status, s.exception_note, s.completion_note, s.completed_at, s.version,
        (select name from roles r where r.key = s.owner_role) as owner_name,
        (select display_name from user_directory u where u.id = s.completed_by) as completed_by_name

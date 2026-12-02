@@ -2,7 +2,7 @@ import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
 import { MetricStrip, loadMetrics } from "@/components/metrics";
-import { PageHead, Tabs, Denied, Synthetic, Pending } from "@/components/page";
+import { PageHead, Tabs, Denied, Pending } from "@/components/page";
 import { DataTable, FormButton, type FieldDef } from "@/components/ui";
 import { ConvertLead } from "./convert";
 
@@ -38,7 +38,6 @@ export default async function Mortgage({ searchParams }: { searchParams: Search 
     <>
       <PageHead title="Mortgage Operations" description="Operational tracking alongside ARIVE. ARIVE remains the authoritative system for loan and borrower information; this module holds assignments, milestones and references only." />
       <div className="stack">
-        <Synthetic />
         {!all && <div className="notice info">You see only the leads and loans assigned to you.</div>}
         <MetricStrip metrics={d.metrics} label="Pipeline overview" />
         <Tabs base="/mortgage" tabs={tabs} current={tab} />

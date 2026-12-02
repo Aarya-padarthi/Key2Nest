@@ -14,7 +14,7 @@ export default async function Audit({ searchParams }: { searchParams: Search }) 
   const rows = await run((db) => listAudit(db, { search: term, limit: 500 }));
   return (
     <>
-      <PageHead title="Audit Log" description="Append-only record of sign-ins, denied access, and every business change. Entries cannot be edited or deleted from the portal. Confidential and financial values are recorded as “changed”, not in full." />
+      <PageHead title="Audit history" crumbs={[{ label: "Admin", href: "/admin" }]} description="Append-only record of sign-ins, denied access, and every business change. Entries cannot be edited or deleted from the portal. Confidential and financial values are recorded as “changed”, not in full." />
       <form className="row" role="search" action="/admin/audit" style={{ marginBottom: 12 }}>
         <input type="search" name="q" defaultValue={term ?? ""} placeholder="Search all audit entries (person, action, summary)…" aria-label="Search audit log" style={{ maxWidth: 420 }} />
         <button className="btn" type="submit">Search</button>

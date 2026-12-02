@@ -276,12 +276,12 @@ export const protectedPermissions = async (db: Db) =>
 // security profile or permissions, and a new type is in no profile's record scope until a
 // Super Admin adds it there, so it starts visible to Super Admins only.
 export type EmployeeType = {
-  key: string; name: string; description: string; is_selectable: boolean; is_system: boolean; onboarding_not_required: boolean;
+  key: string; name: string; description: string; is_selectable: boolean; is_system: boolean; onboarding_not_required: boolean; suggested_profile: string | null;
   version: number; onboarding_state: "workflow" | "not_required" | "unconfigured"; employees: number; workflows: string[]; training: string[];
 };
 
 export const listEmployeeTypes = (db: Db) => q<EmployeeType>(db,
-  `select t.key, t.name, t.description, t.is_selectable, t.is_system, t.onboarding_not_required, t.version,
+  `select t.key, t.name, t.description, t.is_selectable, t.is_system, t.onboarding_not_required, t.suggested_profile, t.version,
      employee_type_onboarding_state(t.key) as onboarding_state,
      (select count(*)::int from employees e where e.record_group = t.key and e.archived_at is null) as employees,
      coalesce((select array_agg(w.name order by w.name) from workflow_templates w where w.is_active and t.key = any(w.applies_to_types)), '{}') as workflows,
@@ -292,6 +292,7 @@ const typeCreate = z.object({ name: zText(60), description: zDescription });
 const typeUpdate = z.object({
   version: z.number().int().positive(), name: zText(60).optional(), description: z.union([z.string().trim().max(300), z.null()]).optional().transform((v) => (v === null ? "" : v)),
   is_selectable: z.boolean().optional(), onboarding_not_required: z.boolean().optional(),
+  suggested_profile: z.union([z.string().max(60), z.null()]).optional().transform((v) => (v === "" ? null : v)),
 });
 
 export async function createEmployeeType(db: Db, user: SessionUser, raw: unknown) {
@@ -312,6 +313,11 @@ export async function updateEmployeeType(db: Db, user: SessionUser, key: string,
   const before = await one<Record<string, unknown> & { version: number; name: string }>(db, "select * from employee_types where key = $1", [key]);
   if (!before) throw notFound("Employee type");
   if (before.version !== i.version) throw stale();
+  if (i.suggested_profile) {
+    const p = await one<{ full_access: boolean }>(db, "select full_access from roles where key = $1", [i.suggested_profile]);
+    if (!p) throw invalid("Unknown security profile.", { suggested_profile: "Choose a profile from the list." });
+    if (p.full_access) throw forbidden("Super Admin can never be suggested from an employee type. It is always assigned explicitly.");
+  }
   const d = i as Record<string, unknown>;
   const cols = Object.keys(d).filter((c) => c !== "version" && d[c] !== undefined);
   if (!cols.length) return { key };

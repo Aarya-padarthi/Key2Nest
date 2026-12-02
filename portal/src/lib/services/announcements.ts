@@ -64,9 +64,12 @@ export async function createAnnouncement(db: Db, user: SessionUser, raw: unknown
 
 export async function updateAnnouncement(db: Db, user: SessionUser, id: string, raw: unknown) {
   const { version, ...rest } = z.object({ version: z.number().int().positive() }).loose().parse(raw);
-  const i = announcementInput.parse(rest);
-  const before = await one<{ version: number; status: string; created_by: string }>(db, "select version, status, created_by from announcements where id = $1", [id]);
+  const before = await one<Record<string, unknown> & { version: number; status: string; created_by: string }>(db, "select * from announcements where id = $1", [id]);
   if (!before) throw notFound("Announcement");
+  // Fields the form no longer sends (audience, scheduling, acknowledgment) keep their stored values.
+  const kept: Record<string, unknown> = {};
+  for (const k of ["audience", "audience_department", "is_important", "requires_ack", "publish_at"]) if (!(k in rest)) kept[k] = before[k] instanceof Date ? (before[k] as Date).toISOString() : before[k];
+  const i = announcementInput.parse({ ...kept, ...rest });
   if (!can(user, "announcements.edit") && !(can(user, "announcements.create") && before.created_by === user.id)) throw forbidden();
   if (before.version !== version) throw stale();
   if (before.status !== "draft") throw conflict("Only drafts can be edited. Return the announcement to draft first.");

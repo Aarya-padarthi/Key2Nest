@@ -1,96 +1,98 @@
 import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
+import { seesPeople } from "@/lib/nav";
 import { listResource } from "@/lib/resources";
-import { MetricStrip, loadMetrics } from "@/components/metrics";
-import { PageHead, Tabs, Synthetic } from "@/components/page";
-import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
+import { PageHead } from "@/components/page";
+import { PeopleTabs } from "@/components/areas";
+import { Badge, DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
 import { licenceFields, trainingFields } from "@/components/employee-profile";
 
-export const metadata = { title: "Compliance & Licensing" };
+export const metadata = { title: "Licensing & training" };
 const LICENCE_STATUS = opts(["not_started", "pending", "active", "expired", "surrendered", "withdrawn"]);
 
+/** Licensing (company approvals and each Loan Officer's states) and training records. Loan Officers see only their own. */
 export default async function Compliance({ searchParams }: { searchParams: Search }) {
   const { user, run } = await pageCtx();
   const sp = await searchParams;
-  const all = can(user, "compliance.view");
-  const tabs = [
-    ...(all ? [{ key: "deadlines", label: "Deadlines & gaps" }, { key: "company", label: "Company licences" }] : []),
-    { key: "mlo", label: all ? "MLO licences" : "My licences" }, { key: "training", label: all ? "Training & certifications" : "My training" },
-    ...(all ? [{ key: "exceptions", label: "Exceptions" }] : []), ...(can(user, "compliance.manage") ? [{ key: "requirements", label: "Training requirements" }] : []),
-  ];
-  const tab = tabs.find((t) => t.key === first(sp.tab))?.key ?? tabs[0].key;
+  const all = can(user, "compliance.view") && seesPeople(user);
+  const requested = first(sp.tab);
+  const tab = requested === "training" ? "training" : requested === "requirements" && can(user, "compliance.manage") ? "requirements" : "licensing";
   const d = await run(async (db) => ({
     l: await lookups(db),
-    metrics: all ? await loadMetrics(db, user, "compliance") : [],
     company: all ? await listResource(db, "company_licences") : [],
     mlo: await listResource(db, "mlo_licences"),
     training: await listResource(db, "training_records"),
-    exceptions: all ? await listResource(db, "compliance_exceptions") : [],
-    requirements: all ? await listResource(db, "training_requirements") : [],
-    ...(await db.query("select (value #>> '{}')::int as win, current_date::text as today, (current_date + (value #>> '{}')::int)::text as lim from settings where key = 'compliance.deadline_window_days'")).rows[0] as { win: number; today: string; lim: string },
+    requirements: tab === "requirements" ? await listResource(db, "training_requirements") : [],
   }));
   const create = can(user, "compliance.create"), edit = can(user, "compliance.edit");
-  const archive: RowAction[] = can(user, "compliance.archive") ? [{ label: "Archive", variant: "danger", method: "DELETE", url: "", confirm: "Archive this record? It is retained with its history but removed from active lists.", success: "Record archived." }] : [];
-  const arch = (res: string) => archive.map((a) => ({ ...a, url: `/api/r/${res}/{id}` }));
+  const arch = (res: string): RowAction[] => can(user, "compliance.archive") ? [{ label: "Archive", variant: "danger", method: "DELETE", url: `/api/r/${res}/{id}`, confirm: "Archive this record? It is retained with its history.", success: "Record archived." }] : [];
   const companyFields: FieldDef[] = [
-    { name: "state", label: "State", required: true, placeholder: "TX" }, { name: "licence_type", label: "Licence type", required: true }, { name: "licence_number", label: "Licence number" },
-    { name: "status", label: "Status", type: "select", options: LICENCE_STATUS, required: true }, { name: "issued_on", label: "Issued on", type: "date" }, { name: "renewal_due_on", label: "Renewal due on", type: "date" },
-    { name: "owner_user_id", label: "Responsible owner", type: "select", options: d.l.users }, { name: "notes", label: "Notes", type: "textarea" },
+    { name: "state", label: "State", required: true, placeholder: "TX" }, { name: "licence_type", label: "Company licence type", required: true },
+    { name: "status", label: "Status", type: "select", options: LICENCE_STATUS, required: true }, { name: "notes", label: "Notes", type: "textarea" },
   ];
-  const exceptionFields: FieldDef[] = [
-    { name: "title", label: "Title", required: true, wide: true }, { name: "description", label: "Description", type: "textarea" },
-    { name: "severity", label: "Severity", type: "select", options: opts(["low", "medium", "high"]), required: true }, { name: "status", label: "Status", type: "select", options: opts(["open", "in_progress", "resolved"]), required: true },
-    { name: "owner_user_id", label: "Responsible owner", type: "select", options: d.l.users }, { name: "related_employee_id", label: "Related employee", type: "select", options: d.l.employees }, { name: "due_on", label: "Due on", type: "date" },
+  const withEmp = (f: FieldDef[], options = d.l.employees): FieldDef[] => [{ name: "employee_id", label: "Employee", type: "select", options, required: true, wide: true, createOnly: true }, ...f];
+  const reqFields: FieldDef[] = [
+    { name: "name", label: "Training name", required: true, wide: true },
+    { name: "applies_to_types", label: "Applies to employee types", type: "multi", options: d.l.allTypes, help: "Only tick a type once this requirement is confirmed for it." },
+    { name: "config_status", label: "Rule status", type: "select", options: opts(["pending_configuration", "confirmed"]), required: true }, { name: "is_active", label: "Active", type: "checkbox" },
   ];
-  const withEmp = (f: FieldDef[]): FieldDef[] => [{ name: "employee_id", label: "Employee", type: "select", options: d.l.employees, required: true, wide: true, createOnly: true }, ...f];
-  const today = d.today, limit = d.lim;
-  const deadlines = [
-    ...d.company.filter((r) => r.renewal_due_on && r.status === "active" && String(r.renewal_due_on) <= limit).map((r) => ({ id: "c" + r.id, kind: "Company licence renewal", subject: `${r.state} ${r.licence_type}`, due: r.renewal_due_on, owner: r.owner_name })),
-    ...d.mlo.filter((r) => r.renewal_due_on && r.status === "active" && String(r.renewal_due_on) <= limit).map((r) => ({ id: "m" + r.id, kind: "MLO licence renewal", subject: `${r.employee_name} — ${r.state}`, due: r.renewal_due_on, owner: null })),
-    ...d.training.filter((r) => ["required", "in_progress", "expired"].includes(String(r.status))).map((r) => ({ id: "t" + r.id, kind: "Training outstanding", subject: `${r.employee_name} — ${r.name}`, due: r.due_on, owner: null })),
-    ...d.mlo.filter((r) => r.status === "active" && !r.licence_number).map((r) => ({ id: "g" + r.id, kind: "Missing licence number", subject: `${r.employee_name} — ${r.state}`, due: null, owner: null })),
-    ...d.company.filter((r) => !r.owner_user_id).map((r) => ({ id: "o" + r.id, kind: "No responsible owner", subject: `${r.state} ${r.licence_type}`, due: null, owner: null })),
-  ].map((x) => ({ ...x, flag: x.due && String(x.due) < today ? "overdue" : "" }));
+  // State grid, as in the company's licence register: one row per state, the company, then each Loan Officer.
+  const people = [...new Map(d.mlo.map((r) => [String(r.employee_id), String(r.employee_name ?? "—")])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const states = [...new Set([...d.company.map((r) => String(r.state)), ...d.mlo.map((r) => String(r.state))])].sort();
+  const cell = (state: string, emp: string) => d.mlo.find((r) => r.state === state && r.employee_id === emp);
   return (
     <>
-      <PageHead title={all ? "Compliance & Licensing" : "My licences & training"} description={all ? "Company licences and individual MLO licences are tracked separately. No regulatory deadline is assumed — only dates entered here are shown." : "Your own licence and training records."} />
+      <PageHead title={tab === "requirements" ? "Training requirements" : all ? "Licensing & training" : "My licences & training"} crumbs={[{ label: all ? "People" : "My Profile", href: all ? "/employees" : "/profile" }]}
+        description={tab === "requirements" ? "Which training applies to which employee type. Nothing is assigned until a requirement is confirmed." : all ? "Company state approvals, each Loan Officer's licensed states and sponsorship, and training records. Only what is entered here is shown; no renewal dates are assumed." : "Your own licence and training records."} />
+      {tab !== "requirements" && <PeopleTabs user={user} current={tab} />}
       <div className="stack">
-        <Synthetic />
-        <MetricStrip metrics={d.metrics} label="Licensing and compliance overview" />
-        <Tabs base="/compliance" tabs={tabs} current={tab} />
-        {tab === "deadlines" && <DataTable rows={deadlines} columns={[{ key: "kind", label: "Item" }, { key: "subject", label: "Subject" }, { key: "due", label: "Due", type: "date" }, { key: "owner", label: "Owner", hideSm: true }, { key: "flag", label: "Flag", type: "badge" }]}
-          filters={[{ key: "kind", label: "Items" }]} empty={`No renewals due within ${d.win} days, outstanding training or missing information.`} />}
-        {tab === "company" && <>
-          {create && <div><FormButton label="Add company licence" variant="primary" spec={{ title: "Add company licence", url: "/api/r/company_licences", fields: companyFields, success: "Company licence recorded." }} initial={{ status: "pending" }} /></div>}
-          <DataTable rows={d.company} columns={[{ key: "state", label: "State" }, { key: "licence_type", label: "Type" }, { key: "licence_number", label: "Number", hideSm: true }, { key: "status", label: "Status", type: "badge" }, { key: "renewal_due_on", label: "Renewal due", type: "date" }, { key: "owner_name", label: "Owner", hideSm: true }]}
-            filters={[{ key: "status", label: "Statuses" }]} edit={edit ? { spec: { title: "Edit company licence", fields: companyFields }, url: "/api/r/company_licences/{id}" } : undefined} actions={arch("company_licences")} exportHref={can(user, "compliance.export") ? "/api/export/company_licences" : undefined} />
-        </>}
-        {tab === "mlo" && <>
-          {create && <div><FormButton label="Add MLO licence" variant="primary" spec={{ title: "Add MLO licence", url: "/api/r/mlo_licences", fields: withEmp(licenceFields).map((f) => (f.name === "employee_id" ? { ...f, options: d.l.mlos } : f)), success: "MLO licence recorded." }} initial={{ status: "not_started", sponsorship_status: "not_requested", licence_type: "MLO" }} /></div>}
-          <DataTable rows={d.mlo} columns={[{ key: "employee_name", label: "Employee", href: "/employees/{employee_id}" }, { key: "employee_code", label: "Employee ID", hideSm: true }, { key: "state", label: "State" }, { key: "licence_number", label: "Number", hideSm: true }, { key: "status", label: "Status", type: "badge" }, { key: "sponsorship_status", label: "Sponsorship", type: "badge" }, { key: "renewal_due_on", label: "Renewal due", type: "date" }]}
-            filters={[{ key: "status", label: "Statuses" }, { key: "state", label: "States" }]} edit={edit ? { spec: { title: "Edit MLO licence", fields: licenceFields }, url: "/api/r/mlo_licences/{id}" } : undefined} actions={arch("mlo_licences")} exportHref={can(user, "compliance.export") ? "/api/export/mlo_licences" : undefined} empty="No licence records." />
+        {tab === "licensing" && <>
+          {all && states.length > 0 && (
+            <section className="card flush" aria-label="Licence register by state">
+              <div className="table-wrap"><table>
+                <thead><tr><th>State</th><th>Company</th>{people.map(([id, name]) => <th key={id}>{name}</th>)}</tr></thead>
+                <tbody>{states.map((st) => {
+                  const co = d.company.filter((r) => r.state === st);
+                  return (
+                    <tr key={st}>
+                      <td><b>{st}</b></td>
+                      <td>{co.length ? co.map((r) => <span key={r.id} title={String(r.licence_type)}><Badge value={r.status} /> </span>) : <span className="muted">—</span>}</td>
+                      {people.map(([id]) => { const c = cell(st, id); return <td key={id}>{c ? <><Badge value={c.status} />{c.sponsorship_status === "approved" ? <span className="small muted"> · sponsored</span> : c.sponsorship_status === "requested" ? <span className="small muted"> · sponsorship requested</span> : null}</> : <span className="muted">—</span>}</td>; })}
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+            </section>
+          )}
+          <section>
+            <div className="spread" style={{ marginBottom: 8 }}><h2>{all ? "Loan Officer licences" : "My licences"}</h2>
+              {create && <FormButton small label="Add licence" variant="primary" spec={{ title: "Add Loan Officer licence", url: "/api/r/mlo_licences", fields: withEmp(licenceFields, d.l.mlos), success: "Licence recorded." }} initial={{ status: "active", sponsorship_status: "not_requested" }} />}
+            </div>
+            <DataTable rows={d.mlo} columns={[...(all ? [{ key: "employee_name", label: "Employee", href: "/employees/{employee_id}" }] : []), { key: "state", label: "State" }, { key: "status", label: "Licence", type: "badge" as const }, { key: "sponsorship_status", label: "Sponsorship", type: "badge" as const }, { key: "sponsorship_approved_on", label: "Sponsorship approved", type: "date" as const, hideSm: true }]}
+              filters={all ? [{ key: "state", label: "States" }, { key: "sponsorship_status", label: "Sponsorship" }] : undefined} edit={edit ? { spec: { title: "Edit licence", fields: licenceFields }, url: "/api/r/mlo_licences/{id}" } : undefined} actions={arch("mlo_licences")} empty="No licence records." />
+          </section>
+          {all && (
+            <section>
+              <div className="spread" style={{ marginBottom: 8 }}><h2>Company state approvals</h2>
+                {create && <FormButton small label="Add state" spec={{ title: "Add company state approval", url: "/api/r/company_licences", fields: companyFields, success: "Company approval recorded." }} initial={{ status: "pending" }} />}
+              </div>
+              <DataTable rows={d.company} columns={[{ key: "state", label: "State" }, { key: "licence_type", label: "Licence type" }, { key: "status", label: "Status", type: "badge" }]}
+                edit={edit ? { spec: { title: "Edit company approval", fields: companyFields }, url: "/api/r/company_licences/{id}" } : undefined} actions={arch("company_licences")} empty="No company approvals recorded." />
+            </section>
+          )}
         </>}
         {tab === "training" && <>
           {create && <div><FormButton label="Add training record" variant="primary" spec={{ title: "Add training record", url: "/api/r/training_records", fields: withEmp(trainingFields), success: "Training record added." }} initial={{ status: "required" }} /></div>}
-          <DataTable rows={d.training} columns={[{ key: "employee_name", label: "Employee", href: "/employees/{employee_id}" }, { key: "name", label: "Training" }, { key: "status", label: "Status", type: "badge" }, { key: "due_on", label: "Due", type: "date" }, { key: "completed_on", label: "Completed", type: "date", hideSm: true }, { key: "expires_on", label: "Expires", type: "date", hideSm: true }]}
-            filters={[{ key: "status", label: "Statuses" }, { key: "name", label: "Trainings" }]} edit={edit ? { spec: { title: "Edit training record", fields: trainingFields }, url: "/api/r/training_records/{id}" } : undefined} actions={arch("training_records")} exportHref={can(user, "compliance.export") ? "/api/export/training_records" : undefined} empty="No training records." />
-        </>}
-        {tab === "exceptions" && <>
-          {create && <div><FormButton label="Record exception" variant="primary" spec={{ title: "Record compliance exception", url: "/api/r/compliance_exceptions", fields: exceptionFields, success: "Exception recorded." }} initial={{ severity: "medium", status: "open" }} /></div>}
-          <DataTable rows={d.exceptions} columns={[{ key: "title", label: "Exception" }, { key: "severity", label: "Severity", type: "badge" }, { key: "status", label: "Status", type: "badge" }, { key: "owner_name", label: "Owner", hideSm: true }, { key: "employee_name", label: "Employee", hideSm: true }, { key: "due_on", label: "Due", type: "date" }]}
-            filters={[{ key: "status", label: "Statuses" }]} edit={edit ? { spec: { title: "Edit exception", fields: exceptionFields }, url: "/api/r/compliance_exceptions/{id}" } : undefined} actions={arch("compliance_exceptions")} empty="No compliance exceptions recorded." />
+          <DataTable rows={d.training} columns={[...(all ? [{ key: "employee_name", label: "Employee", href: "/employees/{employee_id}" }] : []), { key: "name", label: "Training or certification" }, { key: "status", label: "Status", type: "badge" as const }, { key: "completed_on", label: "Completed", type: "date" as const }, { key: "expires_on", label: "Expires", type: "date" as const, hideSm: true }]}
+            filters={all ? [{ key: "status", label: "Statuses" }] : undefined} edit={edit ? { spec: { title: "Edit training record", fields: trainingFields }, url: "/api/r/training_records/{id}" } : undefined} actions={arch("training_records")} empty="No training records." />
         </>}
         {tab === "requirements" && <>
-          <div className="notice warn"><b>Pending configuration.</b> Which trainings apply to which employee types is a business rule to be confirmed. New employees receive a training record for each active requirement that applies to their Employee Type. Nothing is assigned to Partners / Founders or Admins until confirmed.</div>
-          <div><FormButton label="Add requirement" variant="primary" spec={{ title: "Add training requirement", url: "/api/r/training_requirements", fields: reqFields(d.l.allTypes), success: "Requirement added. It applies to employees created from now on." }} initial={{ is_active: true, config_status: "pending_configuration", applies_to_types: [] }} /></div>
-          <DataTable rows={d.requirements.map((r) => ({ ...r, applies_to_names: (r.applies_to_types as string[]).map((k) => d.l.allTypes.find((t) => t.value === k)?.label ?? k) }))} columns={[{ key: "name", label: "Requirement" }, { key: "applies_to_names", label: "Applies to employee types", type: "list" }, { key: "is_active", label: "Active", type: "bool" }, { key: "config_status", label: "Rule status", type: "badge" }]}
-            edit={{ spec: { title: "Edit training requirement", fields: reqFields(d.l.allTypes) }, url: "/api/r/training_requirements/{id}" }} />
+          <div><FormButton label="Add requirement" variant="primary" spec={{ title: "Add training requirement", url: "/api/r/training_requirements", fields: reqFields, success: "Requirement added. It applies to employees created from now on." }} initial={{ is_active: true, config_status: "pending_configuration", applies_to_types: [] }} /></div>
+          <DataTable rows={d.requirements.map((r) => ({ ...r, applies_to_names: (r.applies_to_types as string[]).map((k) => d.l.allTypes.find((t) => t.value === k)?.label ?? k) }))}
+            columns={[{ key: "name", label: "Requirement" }, { key: "applies_to_names", label: "Applies to employee types", type: "list" }, { key: "is_active", label: "Active", type: "bool" }, { key: "config_status", label: "Rule status", type: "badge" }]}
+            edit={{ spec: { title: "Edit training requirement", fields: reqFields }, url: "/api/r/training_requirements/{id}" }} />
         </>}
       </div>
     </>
   );
 }
-const reqFields = (types: { value: string; label: string }[]): FieldDef[] => [
-  { name: "name", label: "Training name", required: true, wide: true }, { name: "applies_to_types", label: "Applies to employee types", type: "multi", options: types, help: "Only tick a type once this requirement is confirmed for it." },
-  { name: "config_status", label: "Rule status", type: "select", options: opts(["pending_configuration", "confirmed"]), required: true }, { name: "is_active", label: "Active", type: "checkbox" },
-];

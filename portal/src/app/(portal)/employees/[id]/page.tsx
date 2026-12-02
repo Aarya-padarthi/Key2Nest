@@ -15,7 +15,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const p = await run((db) => loadProfile(db, user, id)).catch((e) => { if (e instanceof AppError && e.status === 404) notFound(); throw e; });
   return (
     <>
-      <PageHead title={`${p.employee.first_name} ${p.employee.last_name}`} crumbs={[{ label: "Employees", href: "/employees" }]} description={`${p.employee.designation} · ${p.employee.department} · ${p.employee.employee_code}`} />
+      <PageHead title={`${p.employee.first_name} ${p.employee.last_name}`} crumbs={[{ label: "People", href: "/employees" }]} description={`${p.employee.designation} · ${p.employee.employee_code}`} />
       <EmployeeProfile p={p} user={user} />
     </>
   );

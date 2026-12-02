@@ -1,4 +1,4 @@
-import { pageCtx, lookups, first, type Search } from "@/lib/page";
+import { pageCtx, first, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { manageList } from "@/lib/services/announcements";
 import { announcementFields } from "@/lib/announce-fields";
@@ -11,12 +11,12 @@ export default async function Manage({ searchParams }: { searchParams: Search })
   const { user, run } = await pageCtx();
   if (!can(user, "announcements.create") && !can(user, "announcements.approve")) return <Denied what="announcement management" />;
   const sp = await searchParams;
-  const [rows, l] = await run(async (db) => [await manageList(db), await lookups(db)] as const);
+  const rows = await run((db) => manageList(db));
   return (
     <>
-      <PageHead title="Manage announcements" crumbs={[{ label: "Announcements", href: "/announcements" }]}
+      <PageHead title="Manage announcements" crumbs={[{ label: "Admin", href: "/admin" }]}
         description="Drafts, items in review, scheduled and published announcements. Publishing records a notification in the local test outbox; no email or chat message is sent."
-        actions={can(user, "announcements.create") && <FormButton label="New announcement" variant="primary" defaultOpen={first(sp.new) === "1"} spec={{ title: "New announcement", url: "/api/announcements", fields: announcementFields(l.departments), success: "Draft announcement created.", redirect: "/announcements/{id}" }} initial={{ audience: "company" }} />} />
+        actions={can(user, "announcements.create") && <FormButton label="New announcement" variant="primary" defaultOpen={first(sp.new) === "1"} spec={{ title: "New announcement", url: "/api/announcements", fields: announcementFields(), success: "Draft announcement created.", redirect: "/announcements/{id}" }} initial={{ audience: "company" }} />} />
       <DataTable rows={rows.map((r) => ({ ...r, audience_label: r.audience === "company" ? "Company-wide" : r.audience_department }))}
         columns={[
           { key: "title", label: "Title", href: "/announcements/{id}" }, { key: "audience_label", label: "Audience", hideSm: true }, { key: "effective_status", label: "Status", type: "badge" },

@@ -6,7 +6,7 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { apiFetch, ToastProvider } from "./ui";
 
-export type NavGroup = { title: string; items: { href: string; label: string; icon: string }[] };
+export type NavGroup = { title: string; items: { href: string; label: string; icon: string; match?: string[] }[] };
 type Hit = { type: string; title: string; detail: string | null; href: string };
 type Note = { id: string; title: string; body: string | null; href: string | null; read_at: string | null; created_at: string };
 
@@ -63,7 +63,7 @@ function Popover({ trigger, children }: { trigger: (open: boolean, toggle: () =>
 }
 
 /** Global search. Results come from the server and contain only records the user may open. */
-function SearchBox() {
+export function SearchBox({ large }: { large?: boolean }) {
   const router = useRouter();
   const [term, setTerm] = useState("");
   const [hits, setHits] = useState<Hit[] | null>(null);
@@ -99,9 +99,9 @@ function SearchBox() {
   }
 
   return (
-    <div className="search" ref={ref} role="search">
+    <div className={`search ${large ? "search-lg" : ""}`} ref={ref} role="search">
       <Icon name="search" />
-      <input type="search" aria-label="Search the portal" placeholder="Search employees, wiki, documents, tasks…" value={term}
+      <input type="search" aria-label={large ? "Search Key2Nest" : "Search the portal"} placeholder={large ? "Search people, knowledge and documents…" : "Search…"} value={term}
         onChange={(e) => change(e.target.value)} onFocus={() => setOpen(true)}
         onKeyDown={(e) => { if (e.key === "Enter" && hits?.[0]) { setOpen(false); router.push(hits[0].href); } }} />
       {open && term.trim().length >= 2 && (
@@ -137,9 +137,9 @@ export function Shell({ user, nav, quick, children }: {
 
   const unread = notes.filter((n) => !n.read_at).length;
   const initials = user.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
-  const isCurrent = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
-  // The most specific matching nav entry is the current one.
-  const current = nav.flatMap((g) => g.items).filter((i) => isCurrent(i.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const under = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
+  // An area is current on its own pages and on the pages it groups.
+  const current = nav.flatMap((g) => g.items).find((i) => under(i.href) || (i.match ?? []).some(under))?.href;
 
   async function logout() {
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -160,14 +160,14 @@ export function Shell({ user, nav, quick, children }: {
           <nav className="nav">
             {nav.map((g) => (
               <div key={g.title}>
-                <div className="nav-group">{g.title}</div>
+                {g.title && <div className="nav-group">{g.title}</div>}
                 {g.items.map((i) => (
                   <Link key={i.href} href={i.href} aria-current={current === i.href ? "page" : undefined} onClick={() => setDrawer(false)}><Icon name={i.icon} />{i.label}</Link>
                 ))}
               </div>
             ))}
           </nav>
-          <div className="sidebar-foot">Internal use only · Synthetic development data</div>
+          <div className="sidebar-foot">Internal use only<br />Development · synthetic data</div>
         </aside>
         {drawer && <div className="scrim" style={{ zIndex: 65 }} onClick={() => setDrawer(false)} aria-hidden="true" />}
         <div className="main">

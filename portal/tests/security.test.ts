@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
-import { admin, asUser, empId, login, loginAs, makeLoanOfficer, newEmployee, row, unique, userId, type Client } from "./helpers";
+import { admin, anon, asUser, empId, login, loginAs, makeLoanOfficer, newEmployee, row, unique, userId, type Client } from "./helpers";
+const anon_ = () => anon;
 
 /**
  * Approved Security Profile Requirements V1.0 — positive and negative authorization tests.
@@ -818,28 +819,149 @@ describe("Clarification 6 — individual document authorisation on top of folder
   });
 });
 
-describe("Home introduces the portal; operational figures live in their modules", () => {
-  it("shows every profile an introduction with no departmental statistics", async () => {
+describe("Minimum viable portal — four areas, minimal Home, hidden modules still protected", () => {
+  const navOf = async (c: Client) => {
+    const html = await (await c.raw("/")).text();
+    const nav = html.slice(html.indexOf('<nav class="nav">'), html.indexOf("</nav>", html.indexOf('<nav class="nav">')));
+    return [...nav.matchAll(/<\/svg>([^<]+)<\/a>/g)].map((m) => m[1].replace("&amp;", "&"));
+  };
+  it("shows each profile only its primary areas", async () => {
+    expect(await navOf(sa)).toEqual(["Home", "People", "Knowledge", "Admin"]);
+    expect(await navOf(adminA)).toEqual(["Home", "People", "Knowledge", "Admin"]);
+    expect(await navOf(founder)).toEqual(["Home", "People", "Knowledge"]);
+    expect(await navOf(lo1)).toEqual(["Home", "My Profile", "Knowledge"]);
+  });
+  it("makes Home a landing page: welcome, search, shortcuts and announcements — nothing operational", async () => {
     for (const [name, c] of Object.entries({ sa, founder, adminA, lo1 })) {
       expect(Object.keys((await c.get("/api/dashboard")).data).sort(), name).toEqual(["approvals", "kind", "me", "myTasks", "training"]);
       const html = await (await c.raw("/")).text();
-      for (const must of ["Welcome,", "What you can do here", "Your next tasks", "Latest announcements"]) expect(html, `${name}: ${must}`).toContain(must);
-      for (const stat of ["Active employees", "Renewals due", "Open reconciliation", "Stages awaiting action", "Loans in pipeline", "Open security exceptions"]) expect(html, `${name}: ${stat}`).not.toContain(stat);
+      const main = html; // the page body is streamed after the shell
+      for (const must of ["Welcome to Key2Nest", "Search Key2Nest", "Company announcements", "Welcome to the Key2Nest Internal Portal"]) expect(main, `${name}: ${must}`).toContain(must);
+      for (const gone of ["Active employees", "Renewals due", "Open reconciliation", "Stages awaiting action", "Loans in pipeline", "next tasks", "training requirements", "Open tasks", "class=\"metric"]) expect(main, `${name}: ${gone}`).not.toContain(gone);
     }
     const lo = await (await lo1.raw("/")).text();
-    for (const hidden of ["Finance &amp; Accounting", "Users &amp; Security Profiles", "Onboarding and offboarding workflows", "Approvals"]) expect(lo, hidden).not.toContain(hidden);
+    expect(lo).toContain("My Profile");
+    for (const hidden of ["Finance", "Mortgage Operations", "Cybersecurity", "Approvals", ">Admin<"]) expect(lo, hidden).not.toContain(hidden);
   });
-  it("shows each module its own figures, to those entitled to them", async () => {
-    expect(await (await adminA.raw("/employees")).text()).toContain("Active employees");
-    expect(await (await adminA.raw("/onboarding")).text()).toContain("Stages awaiting action");
-    expect(await (await adminA.raw("/compliance")).text()).toContain("Training outstanding");
-    expect(await (await founder.raw("/mortgage")).text()).toContain("Loans in pipeline");
-    expect(await (await sa.raw("/admin/security")).text()).toContain("Open security exceptions");
-    expect(await (await lo1.raw("/employees")).text()).not.toContain("Active employees");
-    expect(await (await lo1.raw("/compliance")).text()).not.toContain("Training outstanding");
-    // counts respect record scope: an Admin's people figure excludes Founder records
+  it("presents People to a Loan Officer as My Profile and nothing more", async () => {
+    const dir = await (await lo1.raw("/employees")).text(); // the directory hands a Loan Officer straight to their own profile
+    expect(dir).toContain("/profile");
+    for (const other of ["Indigo", "Sample-Founder", "Sample-Ops", "Add employee", "Employee Type"]) expect(dir, other).not.toContain(other);
+    const html = await (await lo1.raw("/profile")).text();
+    for (const must of ["My Profile", "Harper", "My licences", "My training"]) expect(html, must).toContain(must);
+    for (const other of ["Indigo", "Sample-Founder", "Sample-Ops", "MLO onboarding"]) expect(html, other).not.toContain(other);
+    const lic = await (await lo1.raw("/compliance?tab=licensing")).text();
+    expect(lic).toContain("My licences");
+    for (const other of ["Indigo", "Company state approvals", "Parker"]) expect(lic, other).not.toContain(other);
+  });
+  it("keeps the deferred modules out of sight but still authorization-checked by URL and API", async () => {
+    for (const p of ["/mortgage", "/finance", "/admin/security", "/tasks", "/approvals"]) {
+      expect((await sa.raw(p)).status, p).toBe(200); // capability retained for those authorised
+    }
+    for (const p of ["/finance", "/admin/security", "/approvals", "/admin", "/admin/access", "/admin/system", "/admin/audit", "/admin/workflows"]) expect(await (await lo1.raw(p)).text(), p).toContain("Access restricted");
+    for (const p of ["/finance?tab=compensation", "/admin/security", "/admin/system", "/admin/audit"]) expect(await (await adminA.raw(p)).text(), p).toContain("Access restricted");
+    for (const p of ["/admin", "/admin/access", "/admin/workflows", "/admin/security"]) expect(await (await founder.raw(p)).text(), p).toContain("Access restricted");
+    for (const api of ["/api/r/compensation_records", "/api/r/devices", "/api/metrics/security", "/api/admin/audit"]) for (const c of [lo1, adminA]) expect((await c.get(api)).status, api).toBe(403);
+    for (const m of ["people", "onboarding", "compliance", "finance", "security"]) expect((await lo1.get(`/api/metrics/${m}`)).status, m).toBe(403);
     const scope = await row<{ n: number }>("select count(*)::int as n from employees where archived_at is null and employment_status = 'active' and record_group <> 'founder'");
     expect((await adminA.get("/api/metrics/people")).data.find((m: any) => m.label === "Active employees").value).toBe(scope.n);
-    expect((await sa.get("/api/metrics/nope")).status).toBe(404);
+  });
+  it("shows the Admin area only its permitted parts", async () => {
+    const a = await (await adminA.raw("/admin")).text();
+    for (const must of ["Employee management", "MLO onboarding", "Workflow configuration", "Security Profiles", "Employee Types", "Articles &amp; policies", "Announcements", "Documents"]) expect(a, must).toContain(must);
+    for (const hidden of ["Audit history", "System &amp; integrations"]) expect(a, hidden).not.toContain(hidden);
+    const s = await (await sa.raw("/admin")).text();
+    for (const must of ["Audit history", "System &amp; integrations", "Pending approvals"]) expect(s, must).toContain(must);
+  });
+  it("renders every retained page for every profile without errors", async () => {
+    const pages = ["/", "/profile", "/knowledge", "/knowledge?q=Handbook", "/wiki", "/documents", "/announcements", "/compliance", "/compliance?tab=training", "/help"];
+    const wider = ["/employees", "/onboarding", "/admin", "/admin/access", "/admin/access?tab=profiles", "/admin/access?tab=types", "/admin/workflows", "/wiki/manage", "/announcements/manage"];
+    for (const [name, c, list] of [["sa", sa, [...pages, ...wider, "/admin/system", "/admin/audit"]], ["adminA", adminA, [...pages, ...wider]], ["founder", founder, [...pages, "/employees", "/approvals"]], ["lo1", lo1, pages]] as const) {
+      for (const p of list) {
+        const res = await c.raw(p);
+        const html = await res.text();
+        expect(res.status, `${name} ${p}`).toBe(200);
+        expect(html, `${name} ${p}`).not.toContain("could not be loaded");
+        expect(html, `${name} ${p}`).not.toContain("Access restricted");
+      }
+    }
+    expect(await (await lo1.raw("/knowledge?q=Handbook")).text()).toContain("Synthetic Employee Handbook Placeholder");
+    expect(await (await lo1.raw("/knowledge?q=Compensation")).text()).not.toContain("Synthetic Compensation Summary");
+  });
+});
+
+describe("Employee Type suggests a Security Profile but never grants one", () => {
+  it("suggests the matching profile for the three types and can never suggest Super Admin", async () => {
+    const types = (await sa.get("/api/access/employee-types")).data;
+    expect(Object.fromEntries(types.map((t: any) => [t.key, t.suggested_profile]))).toMatchObject({ founder: "founder", admin: "admin", loan_officer: "loan_officer", staff: null });
+    const t = types.find((x: any) => x.key === "loan_officer");
+    expect((await sa.send("PATCH", "/api/access/employee-types/loan_officer", { version: t.version, suggested_profile: "super_admin" })).status).toBe(403);
+    await expect(admin.query("update employee_types set suggested_profile = 'super_admin' where key = 'admin'")).rejects.toThrow(/cannot be suggested/);
+    expect((await adminA.send("PATCH", "/api/access/employee-types/loan_officer", { version: t.version, suggested_profile: "admin" })).status).toBe(403);
+  });
+  it("creating an employee creates no account, and enabling access stays an explicit, pending-by-default step", async () => {
+    const e = await adminA.send("POST", "/api/employees", newEmployee());
+    expect((await row<{ n: number }>("select count(*)::int as n from portal_users where employee_id = $1", [e.data.id])).n).toBe(0);
+    const html = await (await adminA.raw(`/employees/${e.data.id}`)).text();
+    expect(html).toContain("no portal access");
+    const u = await adminA.send("POST", "/api/access/users", { employee_id: e.data.id, role: "loan_officer" });
+    expect(await row("select role, status from portal_users where id = $1", [u.data.id])).toEqual({ role: "loan_officer", status: "pending" });
+    expect((await (await loginAs(u.data.id)).get("/api/auth/session")).status).toBe(401); // pending = no access
+    expect((await adminA.send("POST", "/api/access/users", { employee_id: (await adminA.send("POST", "/api/employees", newEmployee())).data.id, role: "super_admin" })).status).toBe(403);
+  });
+});
+
+describe("Access can always be revoked, whatever the Employee Type", () => {
+  it("marking any employee as left deactivates their account immediately", async () => {
+    for (const type of ["founder", "admin", "loan_officer"]) {
+      const e = await sa.send("POST", "/api/employees", newEmployee({ record_group: type, employment_status: "active" }));
+      const u = await sa.send("POST", "/api/access/users", { employee_id: e.data.id, role: type, status: "active" });
+      const session = await loginAs(u.data.id);
+      expect((await session.get("/api/auth/session")).status, type).toBe(200);
+      if (type !== "loan_officer") expect((await adminA.send("POST", `/api/employees/${e.data.id}/left`)).status, type).toBeGreaterThanOrEqual(403); // outside an Admin's authority
+      expect((await (type === "loan_officer" ? adminA : sa).send("POST", `/api/employees/${e.data.id}/left`)).status, type).toBe(200);
+      expect((await session.get("/api/auth/session")).status, type).toBe(401);
+      expect(await row("select e.employment_status, u.status from employees e join portal_users u on u.employee_id = e.id where e.id = $1", [e.data.id])).toEqual({ employment_status: "inactive", status: "deactivated" });
+      expect((await sa.send("POST", `/api/employees/${e.data.id}/left`)).status).toBe(409);
+    }
+    for (const c of [founder, lo1]) expect((await c.send("POST", `/api/employees/${E.lo2}/left`)).status).toBe(403);
+  });
+  it("still protects the last active Super Admin", async () => {
+    const res = await sa.send("POST", `/api/employees/${E.sa}/left`);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await row("select e.employment_status, u.status from employees e join portal_users u on u.employee_id = e.id where e.id = $1", [E.sa])).toEqual({ employment_status: "active", status: "active" });
+    expect((await sa.get("/api/auth/session")).status).toBe(200);
+  });
+});
+
+describe("Documents as Google Drive links", () => {
+  const folder = async (path: string) => (await row<{ id: string }>("select id from folders where path = $1", [path])).id;
+  it("registers a link without copying the file, and opens it only for people permitted to see it", async () => {
+    const url = "https://drive.google.com/file/d/SYNTHETIC-EXAMPLE-ID/view";
+    const title = `Linked policy ${unique()}`;
+    const made = await adminA.send("POST", "/api/documents/link", { folder_id: await folder("05_Business_Resources/Policies"), title, category: "Policy", url });
+    expect(made.status).toBe(200);
+    const id = made.data.id;
+    expect((await adminA.get(`/api/documents/${id}`)).data.doc).toMatchObject({ is_link: true, storage_provider: "google_drive" });
+    const open = await lo1.raw(`/api/documents/${id}/file`);
+    expect(open.status).toBe(302);
+    expect(open.headers.get("location")).toBe(url);
+    expect((await row<{ n: number }>("select count(*)::int as n from audit_log where action = 'document.open' and entity_id = $1", [id])).n).toBe(1);
+    expect(JSON.stringify((await lo1.get("/api/documents")).data)).not.toContain(url); // the address is not handed out in listings
+    // individual denial and restriction apply to links exactly as to files
+    await adminA.send("POST", `/api/documents/${id}/access`, { user_id: lo2.userId, effect: "deny", reason: "test" });
+    expect((await lo2.raw(`/api/documents/${id}/file`)).status).toBe(404);
+    expect((await lo2.get(`/api/documents/${id}`)).status).toBe(404);
+    expect((await anon_().raw(`/api/documents/${id}/file`)).status).toBe(401);
+    const restricted = await adminA.send("POST", "/api/documents/link", { folder_id: await folder("05_Business_Resources/Policies"), title: `${title} restricted`, url, restricted: true });
+    expect((await lo1.raw(`/api/documents/${restricted.data.id}/file`)).status).toBe(404);
+  });
+  it("accepts only Google Drive addresses and only from people who may add documents, into folders they can open", async () => {
+    const f = await folder("05_Business_Resources/Policies");
+    for (const url of ["http://drive.google.com/x", "https://evil.example/drive.google.com", "javascript:alert(1)", "https://drive.google.com.evil.example/x", ""]) {
+      expect((await adminA.send("POST", "/api/documents/link", { folder_id: f, title: `Bad ${unique()}`, url })).status, url).toBe(422);
+    }
+    for (const c of [lo1, founder]) expect((await c.send("POST", "/api/documents/link", { folder_id: f, title: "Nope", url: "https://drive.google.com/x" })).status).toBe(403);
+    expect((await adminA.send("POST", "/api/documents/link", { folder_id: await folder("03_Finance_and_Accounting/MLO_Compensation"), title: "Nope", url: "https://drive.google.com/x" })).status).toBe(403);
   });
 });

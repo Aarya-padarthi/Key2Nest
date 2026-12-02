@@ -76,14 +76,8 @@ try {
     }
     return t.id;
   };
-  const mloTpl = await tpl("onboarding", "MLO Onboarding (placeholder)", ["mlo"], [
-    ["documents", "Collect signed onboarding documents", "admin", [], 3, ["Signed offer letter", "Signed handbook acknowledgment"], "All required documents received and filed."],
-    ["accounts", "Create company accounts and system access", "admin", [], 3, [], "Company account created and access recorded on the employee profile."],
-    ["licensing", "Verify NMLS record and request sponsorship", "admin", ["documents"], 10, [], "Sponsorship status recorded for each applicable state."],
-    ["training", "Assign required training", "admin", ["accounts"], 10, [], "Required training assigned and recorded."],
-    ["orientation", "Orientation and tools walkthrough", "admin", ["accounts"], 7, [], "Orientation completed."],
-    ["signoff", "Onboarding sign-off", "admin", ["licensing", "training", "orientation"], 14, [], "All earlier stages complete."],
-  ]);
+  // Loan Officers follow the SOP-based template created by migration 008.
+  const mloTpl = (await one("select id from workflow_templates where name = 'MLO Onboarding — SOP v0.1 (draft)'")).id;
   await tpl("onboarding", "General Staff Onboarding (placeholder)", ["processor", "administration", "finance", "compliance", "it", "other"], [
     ["documents", "Collect signed onboarding documents", "admin", [], 3, ["Signed offer letter"], "All required documents received and filed."],
     ["accounts", "Create company accounts and system access", "admin", [], 3, [], "Company account created."],
@@ -107,8 +101,8 @@ try {
   await db.query("update employees set personnel_folder_id = $2 where id = $1", [newbie.id, nf.id]);
   const inst = await one("insert into onboarding_instances (employee_id, template_id, kind) values ($1,$2,'onboarding') returning id", [newbie.id, mloTpl]);
   const stages = (await db.query(
-    `insert into onboarding_stages (instance_id, employee_id, stage_key, name, description, owner_role, sort, depends_on, required_documents, completion_criteria, due_date, status)
-     select $1, $2, stage_key, name, description, owner_role, sort, depends_on, required_documents, completion_criteria, current_date + 7 + due_offset_days,
+    `insert into onboarding_stages (instance_id, employee_id, stage_key, name, description, owner_role, owner_label, in_cleared, sort, depends_on, required_documents, completion_criteria, due_date, status)
+     select $1, $2, stage_key, name, description, owner_role, owner_label, in_cleared, sort, depends_on, required_documents, completion_criteria, current_date + 7 + due_offset_days,
        case when depends_on = '{}' then 'ready' else 'blocked' end
      from workflow_template_stages where template_id = $3 returning id, name, owner_role, status, due_date`, [inst.id, newbie.id, mloTpl])).rows;
   for (const s of stages.filter((x) => x.status === "ready")) {

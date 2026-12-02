@@ -1,5 +1,7 @@
 import { pageCtx } from "@/lib/page";
 import { PageHead } from "@/components/page";
+import { PeopleTabs } from "@/components/areas";
+import { seesPeople } from "@/lib/nav";
 import { EmployeeProfile, loadProfile } from "@/components/employee-profile";
 
 export const metadata = { title: "My profile" };
@@ -12,7 +14,8 @@ export default async function Profile() {
   const p = await run((db) => loadProfile(db, user, user.employeeId!));
   return (
     <>
-      <PageHead title="My profile" description={`${p.employee.designation} · ${p.employee.department} · ${p.employee.employee_code}`} />
+      <PageHead title="My Profile" description={`${p.employee.designation} · ${p.employee.employee_code}`} />
+      {!seesPeople(user) && <PeopleTabs user={user} current="directory" />}
       <EmployeeProfile p={p} user={user} />
     </>
   );

@@ -4,6 +4,7 @@ import { can } from "@/lib/permissions";
 import { listArticles } from "@/lib/services/wiki";
 import { setting } from "@/lib/services/settings";
 import { PageHead, Denied } from "@/components/page";
+import { KnowledgeTabs } from "@/components/areas";
 import { fmt } from "@/lib/format";
 
 export const metadata = { title: "K2N Wiki" };
@@ -21,11 +22,12 @@ export default async function Wiki({ searchParams }: { searchParams: Search }) {
   const counts = Object.fromEntries(categories.map((c) => [c, articles.filter((a) => a.category === c).length]));
   return (
     <>
-      <PageHead title="K2N Wiki" eyebrow="Knowledge hub" description="Approved company knowledge. Only published articles are shown here."
+      <PageHead title="Articles & policies" crumbs={[{ label: "Knowledge", href: "/knowledge" }]} description="Approved company information, policies, SOPs, FAQs and training material."
         actions={<>
           {(can(user, "wiki.edit") || can(user, "wiki.approve")) && <Link className="btn" href="/wiki/manage">Manage articles</Link>}
           {can(user, "wiki.create") && <Link className="btn primary" href="/wiki/new">New article</Link>}
         </>} />
+      <KnowledgeTabs user={user} current="articles" />
       <div className="grid" style={{ gridTemplateColumns: "minmax(0, 250px) minmax(0, 1fr)", alignItems: "start" }} id="wiki-grid">
         <aside className="card" aria-label="Categories">
           <h3 style={{ marginBottom: 8 }}>Categories</h3>

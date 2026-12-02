@@ -5,7 +5,7 @@ import { fmt } from "@/lib/format";
 import { listResource } from "@/lib/resources";
 import { listDocuments } from "@/lib/services/documents";
 import { MetricStrip, loadMetrics } from "@/components/metrics";
-import { PageHead, Tabs, Denied, Synthetic, Pending } from "@/components/page";
+import { PageHead, Tabs, Denied, Pending } from "@/components/page";
 import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
 
 export const metadata = { title: "Finance & Accounting" };
@@ -44,7 +44,6 @@ export default async function Finance({ searchParams }: { searchParams: Search }
     <>
       <PageHead title="Finance & Accounting" eyebrow="Restricted" description={individual ? "Restricted records for authorised finance personnel." : "Management-level financial information. Individual compensation records are not shown without separate authorisation."} />
       <div className="stack">
-        <Synthetic />
         <Pending>Compensation, incentive and fee <b>calculations are not implemented</b>: the existing financial workbooks and formulas have not been validated. Amounts are entered manually; totals are simple sums of entered records, not validated accounting results.</Pending>
         <MetricStrip metrics={d.metrics} label="Finance overview" />
         <Tabs base="/finance" tabs={tabs} current={tab} />

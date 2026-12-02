@@ -47,7 +47,7 @@ export const RESOURCES = {
     schema: z.object({
       employee_id: zId, state, licence_type: zText(80).default("MLO"), licence_number: zOptText(60),
       status: z.enum(LICENCE_STATUS), sponsorship_status: z.enum(["not_requested", "requested", "approved", "removed"]),
-      issued_on: zDate, renewal_due_on: zDate, notes: zOptText(),
+      issued_on: zDate, renewal_due_on: zDate, sponsorship_approved_on: zDate, notes: zOptText(),
     }),
     list: `select t.*, ${emp} from mlo_licences t`,
     order: "employee_name, t.state",

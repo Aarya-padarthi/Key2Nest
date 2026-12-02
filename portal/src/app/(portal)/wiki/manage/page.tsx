@@ -16,7 +16,7 @@ export default async function Manage() {
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
-      <PageHead title="Manage articles" crumbs={[{ label: "K2N Wiki", href: "/wiki" }]} description="All articles in every state, with review dates and open correction requests."
+      <PageHead title="Manage articles" crumbs={[{ label: "Admin", href: "/admin" }]} description="All articles in every state, with review dates and open correction requests."
         actions={can(user, "wiki.create") && <Link className="btn primary" href="/wiki/new">New article</Link>} />
       <div className="stack">
         <DataTable rows={articles.map((a) => ({ ...a, review: a.next_review_on && a.next_review_on < today ? "review overdue" : "" }))}
