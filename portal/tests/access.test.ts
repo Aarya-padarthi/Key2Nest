@@ -59,7 +59,7 @@ describe("AC3 / AC4 — unapproved, suspended and deactivated accounts", () => {
     }
   });
   it("a user deactivated mid-session is cut off immediately", async () => {
-    const eid = (await hr.send("POST", "/api/employees", { first_name: "Temp", last_name: "Deactivate", work_email: mail("temp.deactivate"), designation: "Temp", department: "Administration", job_category: "other" })).data.id;
+    const eid = (await hr.send("POST", "/api/employees", { first_name: "Temp", last_name: "Deactivate", work_email: mail("temp.deactivate"), designation: "Temp", department: "Administration", record_group: "loan_officer" })).data.id;
     const created = await it_.send("POST", "/api/access/users", { employee_id: eid, role: "loan_officer", status: "active" });
     expect(created.status).toBe(200);
     const victim = await loginAs(created.data.id);

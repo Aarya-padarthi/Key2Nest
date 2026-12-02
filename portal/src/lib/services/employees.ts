@@ -4,7 +4,7 @@ import { z } from "zod";
 import { q, one, type Db } from "../db";
 import { audit, diff } from "../audit";
 import { conflict, forbidden, invalid, notFound, stale } from "../errors";
-import { RECORD_GROUPS, can, type SessionUser } from "../permissions";
+import { TYPE_KEY, can, type SessionUser } from "../permissions";
 import { zDate, zOptId, zOptText, zText } from "../http";
 import { startWorkflow } from "./workflows";
 
@@ -27,13 +27,13 @@ export const employeeInput = z.object({
   employment_status: z.enum(["pending_start", "active", "on_leave"]).default("pending_start"),
   nmls_id: z.union([z.string().trim().regex(/^\d{4,12}$/, "NMLS ID must be 4–12 digits"), z.literal(""), z.null()]).optional().transform((v) => v || null),
   responsibilities: zOptText(),
-  /** Access classification of the record (who may see and administer it). Not a job title. */
-  record_group: z.union([z.enum(RECORD_GROUPS), z.literal(""), z.null()]).optional().transform((v) => v || undefined),
+  /** Employee Type (column record_group). Separate from the designation and from the security profile. */
+  record_group: z.union([z.string().regex(TYPE_KEY), z.literal(""), z.null()]).optional().transform((v) => v || undefined),
 });
-const GROUP_BY_CATEGORY: Record<string, (typeof RECORD_GROUPS)[number]> = { management: "founder", mlo: "loan_officer", administration: "admin" };
-// The same established mapping read the other way, used only where it is one-to-one. "staff" covers
-// several job categories, so nothing is assumed for it and the category stays empty.
-const CATEGORY_BY_GROUP: Partial<Record<(typeof RECORD_GROUPS)[number], (typeof JOB_CATEGORIES)[number]>> = { founder: "management", loan_officer: "mlo", admin: "administration" };
+// Legacy only: an API caller that still sends a job category gets the matching employee type, and a
+// type with exactly one matching legacy category keeps that column populated. Nothing else is assumed.
+const GROUP_BY_CATEGORY: Record<string, string> = { management: "founder", mlo: "loan_officer", administration: "admin" };
+const CATEGORY_BY_GROUP: Record<string, (typeof JOB_CATEGORIES)[number]> = { founder: "management", loan_officer: "mlo", admin: "administration" };
 const FIELDS = Object.keys(employeeInput.shape);
 
 export const personnelInput = z.object({
@@ -47,14 +47,14 @@ export const personnelInput = z.object({
 export type EmployeeRow = {
   id: string; employee_code: string; first_name: string; last_name: string; preferred_name: string | null;
   work_email: string; work_phone: string | null; designation: string; department: string; job_category: string | null;
-  manager_id: string | null; manager_name: string | null; record_group: string; joining_date: string | null; employment_status: string;
+  manager_id: string | null; manager_name: string | null; record_group: string; employee_type: string | null; joining_date: string | null; employment_status: string;
   nmls_id: string | null; responsibilities: string | null; personnel_folder_id: string | null; version: number;
   created_at: string; updated_at: string; archived_at: string | null;
 };
 
 const SELECT = `select e.id, e.employee_code, e.first_name, e.last_name, e.preferred_name, e.work_email, e.work_phone,
   e.designation, e.department, e.job_category, e.manager_id, e.joining_date::text, e.employment_status, e.nmls_id,
-  e.responsibilities, e.personnel_folder_id, e.record_group, e.version, e.created_at, e.updated_at, e.archived_at,
+  e.responsibilities, e.personnel_folder_id, e.record_group, (select t.name from employee_types t where t.key = e.record_group) as employee_type, e.version, e.created_at, e.updated_at, e.archived_at,
   (select m.first_name || ' ' || m.last_name from employees m where m.id = e.manager_id) as manager_name
   from employees e`;
 
@@ -73,6 +73,12 @@ export async function getEmployee(db: Db, id: string) {
   const e = await one<EmployeeRow>(db, `${SELECT} where e.id = $1`, [id]);
   if (!e) throw notFound("Employee");
   return e;
+}
+
+async function requireSelectableType(db: Db, key: string) {
+  const t = await one<{ is_selectable: boolean }>(db, "select is_selectable from employee_types where key = $1", [key]);
+  if (!t) throw invalid("Unknown employee type.", { record_group: "Choose an employee type from the list." });
+  if (!t.is_selectable) throw invalid("This employee type is not available for selection.", { record_group: "Choose an available employee type." });
 }
 
 async function checkManager(db: Db, managerId: string | null, selfId?: string) {
@@ -98,10 +104,11 @@ export async function createEmployee(db: Db, user: SessionUser, raw: unknown) {
   if (!can(user, "employees.create")) throw forbidden();
   const input = employeeInput.parse(raw);
   input.record_group ??= input.job_category ? GROUP_BY_CATEGORY[input.job_category] ?? "staff" : undefined;
-  if (!input.record_group) throw invalid("Choose who this record belongs to.", { record_group: "Required." });
+  if (!input.record_group) throw invalid("Choose an employee type.", { record_group: "Required." });
+  await requireSelectableType(db, input.record_group);
   input.job_category ??= CATEGORY_BY_GROUP[input.record_group] ?? null;
   const allowed = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [input.record_group]);
-  if (!allowed?.ok) throw forbidden("You are not authorised to create employee records in this record group.");
+  if (!allowed?.ok) throw forbidden("You are not authorised to create employees of this type.");
   await checkManager(db, input.manager_id);
   const cols = FIELDS;
   const data = input as Record<string, unknown>;
@@ -126,14 +133,16 @@ export async function createEmployee(db: Db, user: SessionUser, raw: unknown) {
   const training = await q<{ name: string }>(db,
     `insert into training_records (employee_id, name, status)
      select $1, r.name, 'required' from training_requirements r
-     where r.is_active and r.archived_at is null and $2 = any(r.applies_to)
-     on conflict do nothing returning name`, [emp.id, input.job_category]);
+     where r.is_active and r.archived_at is null and $2 = any(r.applies_to_types)
+     on conflict do nothing returning name`, [emp.id, input.record_group]);
+  // No workflow started: say why. An unconfigured type is reported, never silently skipped.
+  const state = workflowId ? "started" : (await one<{ s: string }>(db, "select employee_type_onboarding_state($1) as s", [input.record_group]))?.s ?? "unconfigured";
 
   await audit(db, user, "create", "employee", emp.id, `Created employee ${emp.employee_code} (${input.first_name} ${input.last_name})`, {
     ...diff({}, data, cols),
-    generated: { onboarding_workflow: Boolean(workflowId), training_records: training.map((t) => t.name), document_folder: true },
+    generated: { onboarding: state, training_records: training.map((t) => t.name), document_folder: true },
   });
-  return { id: emp.id, employee_code: emp.employee_code, onboarding_started: Boolean(workflowId), training_records: training.length };
+  return { id: emp.id, employee_code: emp.employee_code, onboarding_started: Boolean(workflowId), onboarding_state: state, training_records: training.length };
 }
 
 export async function updateEmployee(db: Db, user: SessionUser, id: string, raw: unknown) {
@@ -153,7 +162,8 @@ export async function updateEmployee(db: Db, user: SessionUser, id: string, raw:
   if (cols.includes("manager_id") && input.manager_id !== before.manager_id) await checkManager(db, input.manager_id as string | null, id);
   if (cols.includes("record_group") && input.record_group !== before.record_group) {
     const ok = await one<{ ok: boolean }>(db, "select app_edits_group($1) as ok", [input.record_group]);
-    if (!ok?.ok) throw forbidden("You are not authorised to move a record into this record group.");
+    if (!ok?.ok) throw forbidden("You are not authorised to change an employee to this type.");
+    await requireSelectableType(db, input.record_group as string);
   }
   if (!cols.length) return before;
   const after = await one<EmployeeRow>(db,

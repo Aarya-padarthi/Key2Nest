@@ -248,13 +248,16 @@ describe("Tasks, exports and administration", () => {
     expect((await ops.get(`/api/tasks/${b}`)).data.history.length).toBeGreaterThan(0);
   });
   it("exports only for permitted roles, neutralises spreadsheet formulas and audits the export", async () => {
-    const e = await hr.send("POST", "/api/employees", { first_name: "=HYPERLINK(1)", last_name: `Csv-${unique()}`, work_email: `csv.${unique()}@key2nesthomeloans.com`, designation: "D", department: "Sales", job_category: "other" });
+    const e = await hr.send("POST", "/api/employees", { first_name: "=HYPERLINK(1)", last_name: `Csv-${unique()}`, work_email: `csv.${unique()}@key2nesthomeloans.com`, designation: "D", department: "Sales", record_group: "loan_officer" });
     expect(e.status).toBe(200);
     const res = await hr.raw("/api/export/employees");
     expect(res.headers.get("content-type")).toContain("text/csv");
     const csv = await res.text();
     expect(csv).toContain("'=HYPERLINK(1)");
     expect(csv).not.toContain("personal_email");
+    const header = csv.split("\r\n")[0];
+    expect(header).toContain("employee_type");
+    for (const hidden of ["job_category", "manager"]) expect(header, hidden).not.toContain(hidden);
     expect((await row<{ n: number }>("select count(*)::int as n from audit_log where action = 'export' and actor_user_id = $1", [hr.userId])).n).toBeGreaterThan(0);
     expect(csv).not.toContain("Sample-Founder"); // an Admin's export contains only records inside their scope
     for (const c of [founder, emp]) expect((await c.get("/api/export/employees")).status).toBe(403);

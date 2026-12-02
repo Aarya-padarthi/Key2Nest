@@ -63,7 +63,9 @@ try {
 
   // ── Workflow templates (PLACEHOLDERS — the real SOP must be confirmed) ──
   const tpl = async (kind, name, applies, stages) => {
-    const t = await one("insert into workflow_templates (kind, name, applies_to) values ($1,$2,$3) returning id", [kind, name, applies]);
+    // Applicability is by Employee Type. Nothing is assigned to Partners / Founders or Admins until confirmed.
+    const types = [...new Set(applies.map((c) => (c === "mlo" ? "loan_officer" : c === "management" || c === "administration" ? null : "staff")).filter(Boolean))].sort();
+    const t = await one("insert into workflow_templates (kind, name, applies_to, applies_to_types) values ($1,$2,$3,$4) returning id", [kind, name, applies, types]);
     let sort = 10;
     for (const [key, sname, owner, deps, due, docs, criteria] of stages) {
       await db.query(
@@ -93,7 +95,7 @@ try {
     ["return_assets", "Recover company devices", "admin", [], 5, [], "Assigned devices returned or accounted for."],
     ["final_hr", "Final HR close-out", "admin", ["revoke_access", "return_assets"], 7, [], "Personnel file closed."],
   ]);
-  await db.query("insert into training_requirements (name, applies_to) values ('BSA/AML Training', '{mlo,processor}')");
+  await db.query("insert into training_requirements (name, applies_to, applies_to_types) values ('BSA/AML Training', '{mlo,processor}', '{loan_officer,staff}')");
 
   // A new MLO mid-onboarding, built the same way the application builds it.
   const newbie = await one(

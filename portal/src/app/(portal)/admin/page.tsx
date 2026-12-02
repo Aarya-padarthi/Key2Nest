@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { pageCtx, first, type Search } from "@/lib/page";
-import { can, ACTIONS, MODULES, MODULE_LABELS, RECORD_GROUPS, RECORD_GROUP_LABELS } from "@/lib/permissions";
-import { listProfiles, listUsers, profileHistory, protectedPermissions } from "@/lib/services/access";
+import { can, ACTIONS, MODULES, MODULE_LABELS } from "@/lib/permissions";
+import { listEmployeeTypes, listProfiles, listUsers, profileHistory, protectedPermissions } from "@/lib/services/access";
 import { q } from "@/lib/db";
 import { fmt } from "@/lib/format";
 import { PageHead, Tabs, Denied, Synthetic } from "@/components/page";
-import { ActionButton, DataTable, FormButton, type FieldDef } from "@/components/ui";
+import { ActionButton, Badge, DataTable, FormButton, type FieldDef } from "@/components/ui";
 import { Matrix } from "./matrix";
 
 export const metadata = { title: "Users & Security Profiles" };
@@ -14,12 +14,12 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
   const { user, run } = await pageCtx();
   if (!can(user, "access.view")) return <Denied what="user and security profile administration" />;
   const sp = await searchParams;
-  const tab = first(sp.tab) === "profiles" ? "profiles" : "users";
+  const tab = ["profiles", "types"].includes(first(sp.tab) ?? "") ? (first(sp.tab) as "profiles" | "types") : "users";
   const d = await run(async (db) => {
     const profiles = await listProfiles(db);
     const selected = profiles.find((p) => p.key === first(sp.profile)) ?? profiles[0];
     return {
-      users: await listUsers(db), profiles, selected,
+      users: await listUsers(db), profiles, selected, types: await listEmployeeTypes(db),
       history: selected ? await profileHistory(db, selected.key) : [],
       protectedPerms: await protectedPermissions(db),
       grantable: (await q<{ p: string }>(db, "select module || '.' || action as p from permission_catalog where app_can_grant(module, action)")).map((r) => r.p),
@@ -29,12 +29,13 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
   const edit = can(user, "access.edit"), manage = can(user, "access.manage");
   const assignable = d.profiles.filter((p) => p.assignable).map((p) => ({ value: p.key, label: p.name }));
   const s = d.selected;
-  const groupOpts = RECORD_GROUPS.map((g) => ({ value: g, label: RECORD_GROUP_LABELS[g] }));
+  const groupOpts = d.types.map((t) => ({ value: t.key, label: t.name }));
+  const typeName = (k: string) => d.types.find((t) => t.key === k)?.name ?? k;
   const settingsFields: FieldDef[] = [
     { name: "name", label: "Profile name", required: true }, { name: "description", label: "Description", wide: true },
     { name: "dashboard", label: "Home dashboard", type: "select", required: true, options: [{ value: "personal", label: "Personal workspace" }, { value: "admin", label: "Administration dashboard" }, { value: "management", label: "Management overview" }] },
-    { name: "employee_view_groups", label: "Record scope — employee records this profile may VIEW", type: "multi", options: groupOpts, help: "Everyone always sees their own record. Leave empty for own record only." },
-    { name: "employee_edit_groups", label: "Record scope — employee records this profile may EDIT", type: "multi", options: groupOpts, help: "Must be a subset of the viewable groups." },
+    { name: "employee_view_groups", label: "Record scope — employee types this profile may VIEW", type: "multi", options: groupOpts, help: "Everyone always sees their own record. Leave empty for own record only." },
+    { name: "employee_edit_groups", label: "Record scope — employee types this profile may EDIT", type: "multi", options: groupOpts, help: "Must be a subset of the viewable types." },
     ...(user.full ? [{ name: "manageable_profiles", label: "Delegation — profiles this profile may assign to users", type: "multi" as const, options: d.profiles.filter((p) => !p.full_access && p.key !== s?.key).map((p) => ({ value: p.key, label: p.name })) }] : []),
   ];
   return (
@@ -42,7 +43,7 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
       <PageHead title="Users & Security Profiles" description="Access is granted per person through one security profile, plus any approved individual permissions or restrictions. A security profile is independent of the employee's designation." />
       <div className="stack">
         <Synthetic />
-        <Tabs base="/admin" current={tab} tabs={[{ key: "users", label: "Portal users" }, { key: "profiles", label: "Security profiles" }]} />
+        <Tabs base="/admin" current={tab} tabs={[{ key: "users", label: "Portal users" }, { key: "profiles", label: "Security profiles" }, { key: "types", label: "Employee types" }]} />
         {tab === "users" && <>
           {edit && assignable.length > 0 && <div><FormButton label="Enable portal access" variant="primary" spec={{ title: "Enable portal access for an employee", url: "/api/access/users", success: "Portal account created.",
             intro: "Name and work email come from the employee record. Keep the account pending until identity and profile are approved.",
@@ -58,6 +59,30 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
             ] : []}
             edit={edit ? { label: "Assign profile", showIf: "manageable", spec: { title: "Assign security profile", fields: [{ name: "role", label: "Security profile", type: "select", options: assignable, required: true, wide: true }], success: "Security profile assigned." }, url: "/api/access/users/{id}" } : undefined} />
           <p className="small muted">You see only the accounts within your record scope. Individual permissions, effective access and history are on each employee&rsquo;s profile under “Portal access &amp; security”.</p>
+        </>}
+        {tab === "types" && <>
+          <div className="spread">
+            <p className="muted" style={{ margin: 0, maxWidth: "76ch" }}>An Employee Type classifies an employee record. It is separate from the Designation (job title) and from the Security Profile, and <b>changing it never grants or changes portal permissions</b>. A new type is in no profile&rsquo;s record scope until a Super Admin adds it, and its onboarding is unconfigured until a workflow is assigned or onboarding is marked not required.</p>
+            {manage && <FormButton label="New employee type" variant="primary" spec={{ title: "New employee type", url: "/api/access/employee-types", success: "Employee type created. Its onboarding is unconfigured.", fields: [{ name: "name", label: "Type name", required: true }, { name: "description", label: "Description", wide: true }] }} />}
+          </div>
+          <div className="card flush"><div className="table-wrap"><table>
+            <thead><tr><th>Employee Type</th><th>Selectable</th><th>Onboarding</th><th>Onboarding workflows</th><th>Training requirements</th><th>Employees</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <tbody>{d.types.map((t) => (
+              <tr key={t.key}>
+                <td><b>{t.name}</b><br /><span className="small muted">{t.description}</span></td>
+                <td>{t.is_selectable ? "Yes" : "No"}</td>
+                <td><Badge value={t.onboarding_state === "workflow" ? "configured" : t.onboarding_state} /></td>
+                <td className="small">{t.workflows.join("; ") || "—"}</td>
+                <td className="small">{t.training.join("; ") || "—"}</td>
+                <td>{t.employees}</td>
+                <td className="actions">{manage && <FormButton small label="Edit" spec={{ title: `Edit ${t.name}`, url: `/api/access/employee-types/${t.key}`, method: "PATCH", extra: { version: t.version }, success: "Employee type updated.",
+                  fields: [{ name: "name", label: "Type name", required: true }, { name: "description", label: "Description", wide: true },
+                    { name: "is_selectable", label: "Offer this type when creating or editing employees", type: "checkbox", wide: true },
+                    { name: "onboarding_not_required", label: "Onboarding is not required for this type", type: "checkbox", wide: true, help: "an explicit decision; leave unticked while requirements are unconfirmed" }] }} initial={t} />}</td>
+              </tr>
+            ))}</tbody>
+          </table></div></div>
+          <p className="small muted">Which workflows and training apply to a type is set under Workflow Configuration and Compliance → Training requirements. “Unconfigured” means employees of that type are created without onboarding steps and are flagged until this is decided.</p>
         </>}
         {tab === "profiles" && s && <>
           <div className="spread">
@@ -91,8 +116,8 @@ export default async function Admin({ searchParams }: { searchParams: Search }) 
                 </div>
                 <p>{s.description}</p>
                 <dl className="dl">
-                  <dt>Can view employee records</dt><dd>{s.full_access ? "All" : s.employee_view_groups.length ? s.employee_view_groups.map((g) => RECORD_GROUP_LABELS[g]).join(", ") : "Own record only"}</dd>
-                  <dt>Can edit employee records</dt><dd>{s.full_access ? "All" : s.employee_edit_groups.length ? s.employee_edit_groups.map((g) => RECORD_GROUP_LABELS[g]).join(", ") : "None"}</dd>
+                  <dt>Can view employee records</dt><dd>{s.full_access ? "All" : s.employee_view_groups.length ? s.employee_view_groups.map(typeName).join(", ") : "Own record only"}</dd>
+                  <dt>Can edit employee records</dt><dd>{s.full_access ? "All" : s.employee_edit_groups.length ? s.employee_edit_groups.map(typeName).join(", ") : "None"}</dd>
                   <dt>May assign profiles</dt><dd>{s.full_access ? "All" : s.manageable_profiles.length ? s.manageable_profiles.map((k) => d.profiles.find((p) => p.key === k)?.name ?? k).join(", ") : "None (custom profiles within own authority only)"}</dd>
                   <dt>Active accounts</dt><dd>{s.user_count}</dd>
                 </dl>

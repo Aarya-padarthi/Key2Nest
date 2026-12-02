@@ -1,7 +1,6 @@
 import { pageCtx, lookups, opts } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listTemplates } from "@/lib/services/admin";
-import { JOB_CATEGORIES } from "@/lib/jobs";
 import { PageHead, Denied, Pending } from "@/components/page";
 import { Badge, DataTable, FormButton, type FieldDef } from "@/components/ui";
 
@@ -14,13 +13,13 @@ export default async function Workflows() {
   const tplFields: FieldDef[] = [
     { name: "name", label: "Workflow name", required: true, wide: true }, { name: "kind", label: "Kind", type: "select", options: opts(["onboarding", "offboarding"]), required: true, createOnly: true },
     { name: "config_status", label: "Rule status", type: "select", options: opts(["pending_configuration", "confirmed"]), required: true },
-    { name: "applies_to", label: "Applies to job categories", type: "multi", options: opts(JOB_CATEGORIES) }, { name: "is_active", label: "Active", type: "checkbox" },
+    { name: "applies_to_types", label: "Applies to employee types", type: "multi", options: l.allTypes, help: "Only tick a type once this workflow is confirmed for it." }, { name: "is_active", label: "Active", type: "checkbox" },
   ];
   return (
     <>
       <PageHead title="Workflow Configuration" crumbs={[{ label: "Onboarding", href: "/onboarding" }]}
         description="Define the stages, owners, dependencies and due dates that are generated when an employee is added or offboarded. Changes apply to workflows started from now on; running workflows keep the stages they started with."
-        actions={<FormButton label="New workflow" variant="primary" spec={{ title: "New workflow", url: "/api/admin/workflows", fields: tplFields, success: "Workflow created. Add its stages next." }} initial={{ kind: "onboarding", is_active: true, config_status: "pending_configuration", applies_to: [] }} />} />
+        actions={<FormButton label="New workflow" variant="primary" spec={{ title: "New workflow", url: "/api/admin/workflows", fields: tplFields, success: "Workflow created. Add its stages next." }} initial={{ kind: "onboarding", is_active: true, config_status: "pending_configuration", applies_to_types: [] }} />} />
       <div className="stack">
         <Pending>The seeded workflows are placeholders. The Key2Nest MLO onboarding SOP was not available to this build, so stages, owners and due dates must be confirmed and marked “confirmed” by management.</Pending>
         {templates.map((t) => {
@@ -35,7 +34,7 @@ export default async function Workflows() {
           return (
             <section key={t.id} className="stack" style={{ gap: 10 }}>
               <div className="spread">
-                <div><h2>{t.name}</h2><span className="small muted" style={{ textTransform: "capitalize" }}>{t.kind} · applies to: {t.applies_to.join(", ") || "no job category"}</span></div>
+                <div><h2>{t.name}</h2><span className="small muted" style={{ textTransform: "capitalize" }}>{t.kind} · applies to: {t.applies_to_types.map((k) => l.allTypes.find((x) => x.value === k)?.label ?? k).join(", ") || "no employee type"}</span></div>
                 <div className="row"><Badge value={t.config_status} />{!t.is_active && <span className="badge">Inactive</span>}
                   <FormButton small label="Edit workflow" spec={{ title: "Edit workflow", url: `/api/admin/workflows/${t.id}`, method: "PATCH", extra: { version: t.version, kind: t.kind }, fields: tplFields, success: "Workflow updated." }} initial={t} />
                   <FormButton small label="Add stage" variant="primary" spec={{ title: `Add stage to ${t.name}`, url: `/api/admin/workflows/${t.id}/stages`, fields: stageFields, success: "Stage added." }} initial={{ is_active: true, sort: (t.stages.at(-1)?.sort ?? 0) + 10, owner_role: "hr_admin", depends_on: [], required_documents: [] }} /></div>

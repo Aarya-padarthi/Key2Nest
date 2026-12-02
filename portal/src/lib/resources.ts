@@ -66,7 +66,7 @@ export const RESOURCES = {
   training_requirements: {
     table: "training_requirements", module: "compliance", label: "Training requirement", viewPerm: "compliance.view", archivable: true,
     schema: z.object({
-      name: zText(120), applies_to: z.array(z.string()).default([]), is_active: z.boolean().default(true),
+      name: zText(120), applies_to_types: z.array(z.string().max(60)).max(50).default([]), is_active: z.boolean().default(true),
       config_status: z.enum(["pending_configuration", "confirmed"]).default("pending_configuration"),
     }),
     list: `select t.* from training_requirements t`,

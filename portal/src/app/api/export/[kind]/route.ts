@@ -9,7 +9,7 @@ import { listResource, type ResourceKey } from "@/lib/resources";
 
 type Rows = Record<string, unknown>[];
 const EXPORTS: Record<string, { perm: Perm; columns: string[]; rows: (c: Parameters<Parameters<typeof api>[1]>[0]) => Promise<Rows> }> = {
-  employees: { perm: "employees.export", columns: ["employee_code", "first_name", "last_name", "work_email", "work_phone", "designation", "department", "job_category", "manager_name", "joining_date", "employment_status", "nmls_id"], rows: ({ db }) => listEmployees(db) as Promise<Rows> },
+  employees: { perm: "employees.export", columns: ["employee_code", "first_name", "last_name", "work_email", "work_phone", "designation", "department", "employee_type", "joining_date", "employment_status", "nmls_id"], rows: ({ db }) => listEmployees(db) as Promise<Rows> },
   company_licences: { perm: "compliance.export", columns: ["state", "licence_type", "licence_number", "status", "issued_on", "renewal_due_on", "owner_name"], rows: ({ db }) => listResource(db, "company_licences") },
   mlo_licences: { perm: "compliance.export", columns: ["employee_code", "employee_name", "state", "licence_type", "licence_number", "status", "sponsorship_status", "issued_on", "renewal_due_on"], rows: ({ db }) => listResource(db, "mlo_licences") },
   training_records: { perm: "compliance.export", columns: ["employee_code", "employee_name", "name", "status", "due_on", "completed_on", "expires_on"], rows: ({ db }) => listResource(db, "training_records") },

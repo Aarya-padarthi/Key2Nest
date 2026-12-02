@@ -14,12 +14,12 @@ type Stage = {
  * their job category. Idempotent: repeating the call never creates a second instance.
  */
 export async function startWorkflow(db: Db, user: SessionUser, employeeId: string, kind: "onboarding" | "offboarding") {
-  const emp = await one<{ job_category: string; employee_code: string; first_name: string; last_name: string; joining_date: string | null }>(
-    db, "select job_category, employee_code, first_name, last_name, joining_date::text from employees where id = $1", [employeeId]);
+  const emp = await one<{ record_group: string; employee_code: string; first_name: string; last_name: string; joining_date: string | null }>(
+    db, "select record_group, employee_code, first_name, last_name, joining_date::text from employees where id = $1", [employeeId]);
   if (!emp) throw notFound("Employee");
   const tpl = await one<{ id: string; name: string }>(
-    db, "select id, name from workflow_templates where kind = $1 and is_active and $2 = any(applies_to) order by created_at limit 1", [kind, emp.job_category]);
-  if (!tpl) return null; // no workflow configured for this job category — nothing is invented
+    db, "select id, name from workflow_templates where kind = $1 and is_active and $2 = any(applies_to_types) order by created_at limit 1", [kind, emp.record_group]);
+  if (!tpl) return null; // no workflow applies to this employee type — the caller reports that explicitly
   const inst = await one<{ id: string }>(
     db,
     `insert into onboarding_instances (employee_id, template_id, kind) values ($1,$2,$3)

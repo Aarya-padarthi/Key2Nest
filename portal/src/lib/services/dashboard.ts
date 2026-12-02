@@ -50,7 +50,7 @@ export async function moduleMetrics(db: Db, user: SessionUser, module: MetricMod
         { label: "Starting soon", value: await n(db, "employees where archived_at is null and employment_status = 'pending_start'") },
         { label: "In offboarding", value: await n(db, "employees where archived_at is null and employment_status = 'offboarding'"), tone: "warn" },
         ...(can(user, "employees.edit") ? [{ label: "Records with missing information", tone: "warn" as const, value: await n(db,
-          "employees where archived_at is null and employment_status <> 'inactive' and (joining_date is null or work_phone is null or (job_category = 'mlo' and nmls_id is null))") }] : []),
+          "employees where archived_at is null and employment_status <> 'inactive' and (joining_date is null or work_phone is null or (record_group = 'loan_officer' and nmls_id is null))") }] : []),
       ];
     }
     case "onboarding": {
@@ -61,6 +61,8 @@ export async function moduleMetrics(db: Db, user: SessionUser, module: MetricMod
         { label: "Stages awaiting action", value: await n(db, `${live} and s.status in ('ready','in_progress')`) },
         { label: "Exceptions", value: await n(db, `${live} and s.status = 'exception'`), tone: "warn" },
         { label: "Stages past due", value: await n(db, `${live} and s.status not in ('completed','skipped') and s.due_date < current_date`), tone: "warn" },
+        { label: "New employees whose type has no onboarding configured", tone: "warn", value: await n(db,
+          "employees e where e.archived_at is null and e.employment_status = 'pending_start' and employee_type_onboarding_state(e.record_group) = 'unconfigured' and not exists (select 1 from onboarding_instances i where i.employee_id = e.id)") },
       ];
     }
     case "compliance": {

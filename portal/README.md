@@ -26,7 +26,7 @@ remaining synthetic accounts (`itadmin`, `employee`, `suspended`, `pending`, …
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Production build, then 148 API/database tests against the built app on a throw-away database |
+| `npm test` | Production build, then 156 API/database tests against the built app on a throw-away database |
 | `npm run test:e2e` | Browser checks against a running `npm run dev` (needs Playwright on the machine) |
 | `npm run typecheck` / `npm run lint` / `npm run build` | Static checks and production build |
 | `npm run db:migrate` | Apply new migrations only · `npm run db:reset` rebuilds a **local** database (refuses non-local hosts) |
@@ -124,6 +124,15 @@ Home introduces the portal and shows only the signed-in person's own tasks, anno
 training. Operational figures appear on each module's own page (`/api/metrics/<module>`), computed
 under the viewer's permissions and record scope.
 
+**Employee Type** (migration 007) classifies an employee record and is separate from Designation
+(job title) and Security Profile (permissions). Partner / Founder, Admin and Loan Officer are
+selectable; "Other staff (legacy)" is kept for existing records only. Types are data: add more under
+**Users & Security Profiles → Employee types**. Onboarding workflows and training requirements apply
+by Employee Type. A type with no workflow and no "not required" decision is **unconfigured**: its
+employees are created, flagged on their profile and counted on the Onboarding page. Changing a type
+never changes anyone's permissions. Job Category and Reporting Manager remain in the database but
+are not shown, entered or exported.
+
 Content classification: wiki articles carry an audience (`unclassified` → not publishable,
 `general`, `management`); documents follow their folder's owning module; announcements are
 company-wide or per department.
@@ -133,7 +142,7 @@ company-wide or per department.
 ```bash
 git pull
 npm install
-npm run db:migrate      # applies only the migrations not yet applied (004, 005); do NOT run db:reset
+npm run db:migrate      # applies only the migrations not yet applied (004–007); do NOT run db:reset
 ```
 
 Then restart `npx next dev -H 127.0.0.1 -p 3000`. Everyone is signed out once. Accounts after the
@@ -160,7 +169,7 @@ legacy profiles and are refused at sign-in until a Super Admin assigns a profile
 
 ## 6. Verification evidence (CONFIRMED on 2026-12-01 in the build environment)
 
-`npm test` → 148/148 passing against the production build, on a fresh database and again on a
+`npm test` → 156/156 passing against the production build, on a fresh database and again on a
 database upgraded from the baseline (`K2N_TEST_FROM_BASELINE=1`); `tests/security.test.ts` holds the
 security-profile authorization tests; `npm run test:e2e` → all checks passing;
 `tsc --noEmit`, `eslint .` and `next build` clean.
@@ -188,7 +197,7 @@ security-profile authorization tests; `npm run test:e2e` → all checks passing;
 | 19 | Audit history | PASS (append-only at database level) | `workflow.test.ts` |
 | 20 | No synthetic auth bypass in production build | PASS | `build.test.ts` AC20 |
 | 21 | No credentials in source or client payloads | PASS (pattern scan of source and browser bundles) | `build.test.ts` AC21 |
-| 22 | Automated tests pass | PASS | 148/148 |
+| 22 | Automated tests pass | PASS | 156/156 |
 | 23 | Type check, lint, production build | PASS | |
 | 24 | Desktop and mobile usable | PASS (1440px and iPhone 13 emulation, Chromium only) | e2e |
 | 25 | All navigation and action controls work | PARTIAL — every nav link, tab and first detail page for all four profiles (six accounts), plus the main create/edit/approve/upload flows, were exercised in a browser; not every button on every page was clicked | e2e |

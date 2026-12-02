@@ -1,7 +1,6 @@
 import { pageCtx, lookups, first, opts, type Search } from "@/lib/page";
 import { can } from "@/lib/permissions";
 import { listResource } from "@/lib/resources";
-import { JOB_CATEGORIES } from "@/lib/jobs";
 import { MetricStrip, loadMetrics } from "@/components/metrics";
 import { PageHead, Tabs, Synthetic } from "@/components/page";
 import { DataTable, FormButton, type FieldDef, type RowAction } from "@/components/ui";
@@ -82,16 +81,16 @@ export default async function Compliance({ searchParams }: { searchParams: Searc
             filters={[{ key: "status", label: "Statuses" }]} edit={edit ? { spec: { title: "Edit exception", fields: exceptionFields }, url: "/api/r/compliance_exceptions/{id}" } : undefined} actions={arch("compliance_exceptions")} empty="No compliance exceptions recorded." />
         </>}
         {tab === "requirements" && <>
-          <div className="notice warn"><b>Pending configuration.</b> Which trainings apply to which job categories is a business rule to be confirmed. New employees receive a training record for each active requirement that applies to their job category.</div>
-          <div><FormButton label="Add requirement" variant="primary" spec={{ title: "Add training requirement", url: "/api/r/training_requirements", fields: reqFields, success: "Requirement added. It applies to employees created from now on." }} initial={{ is_active: true, config_status: "pending_configuration", applies_to: [] }} /></div>
-          <DataTable rows={d.requirements} columns={[{ key: "name", label: "Requirement" }, { key: "applies_to", label: "Applies to", type: "list" }, { key: "is_active", label: "Active", type: "bool" }, { key: "config_status", label: "Rule status", type: "badge" }]}
-            edit={{ spec: { title: "Edit training requirement", fields: reqFields }, url: "/api/r/training_requirements/{id}" }} />
+          <div className="notice warn"><b>Pending configuration.</b> Which trainings apply to which employee types is a business rule to be confirmed. New employees receive a training record for each active requirement that applies to their Employee Type. Nothing is assigned to Partners / Founders or Admins until confirmed.</div>
+          <div><FormButton label="Add requirement" variant="primary" spec={{ title: "Add training requirement", url: "/api/r/training_requirements", fields: reqFields(d.l.allTypes), success: "Requirement added. It applies to employees created from now on." }} initial={{ is_active: true, config_status: "pending_configuration", applies_to_types: [] }} /></div>
+          <DataTable rows={d.requirements.map((r) => ({ ...r, applies_to_names: (r.applies_to_types as string[]).map((k) => d.l.allTypes.find((t) => t.value === k)?.label ?? k) }))} columns={[{ key: "name", label: "Requirement" }, { key: "applies_to_names", label: "Applies to employee types", type: "list" }, { key: "is_active", label: "Active", type: "bool" }, { key: "config_status", label: "Rule status", type: "badge" }]}
+            edit={{ spec: { title: "Edit training requirement", fields: reqFields(d.l.allTypes) }, url: "/api/r/training_requirements/{id}" }} />
         </>}
       </div>
     </>
   );
 }
-const reqFields: FieldDef[] = [
-  { name: "name", label: "Training name", required: true, wide: true }, { name: "applies_to", label: "Applies to job categories", type: "multi", options: opts(JOB_CATEGORIES) },
+const reqFields = (types: { value: string; label: string }[]): FieldDef[] => [
+  { name: "name", label: "Training name", required: true, wide: true }, { name: "applies_to_types", label: "Applies to employee types", type: "multi", options: types, help: "Only tick a type once this requirement is confirmed for it." },
   { name: "config_status", label: "Rule status", type: "select", options: opts(["pending_configuration", "confirmed"]), required: true }, { name: "is_active", label: "Active", type: "checkbox" },
 ];

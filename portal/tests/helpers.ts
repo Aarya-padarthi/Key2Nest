@@ -91,7 +91,7 @@ export function newEmployee(over: Record<string, unknown> = {}) {
   const u = unique();
   return {
     first_name: "Test", last_name: `Person-${u}`, work_email: `test.${u}@${DOMAIN}`, designation: "Mortgage Loan Originator",
-    department: "Sales", job_category: "mlo", employment_status: "pending_start", joining_date: "2027-01-15", ...over,
+    department: "Sales", record_group: "loan_officer", employment_status: "pending_start", joining_date: "2027-01-15", ...over,
   };
 }
 

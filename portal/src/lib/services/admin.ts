@@ -78,7 +78,7 @@ export async function systemHealth(db: Db) {
 
 // ── Workflow configuration ──
 export const templateInput = z.object({
-  name: zText(120), kind: z.enum(["onboarding", "offboarding"]), applies_to: z.array(z.string()).default([]),
+  name: zText(120), kind: z.enum(["onboarding", "offboarding"]), applies_to_types: z.array(z.string().max(60)).max(50).default([]),
   is_active: z.boolean().default(true), config_status: z.enum(["pending_configuration", "confirmed"]).default("pending_configuration"),
 });
 export const stageInput = z.object({
@@ -91,7 +91,7 @@ export const stageInput = z.object({
 });
 
 export async function listTemplates(db: Db) {
-  const templates = await q<{ id: string; name: string; kind: string; applies_to: string[]; is_active: boolean; config_status: string; version: number }>(db, "select * from workflow_templates order by kind, name");
+  const templates = await q<{ id: string; name: string; kind: string; applies_to: string[]; applies_to_types: string[]; is_active: boolean; config_status: string; version: number }>(db, "select * from workflow_templates order by kind, name");
   const stages = await q<{ id: string; template_id: string; stage_key: string; name: string; description: string | null; owner_role: string; sort: number; depends_on: string[]; due_offset_days: number | null; required_documents: string[]; completion_criteria: string | null; is_active: boolean; version: number }>(db, "select * from workflow_template_stages order by sort, name");
   return templates.map((t) => ({ ...t, stages: stages.filter((s) => s.template_id === t.id) }));
 }
@@ -114,7 +114,11 @@ async function save(db: Db, user: SessionUser, table: string, label: string, dat
 
 export async function saveTemplate(db: Db, user: SessionUser, raw: unknown, id?: string) {
   const { version, ...rest } = z.object({ version: z.number().int().positive().optional() }).loose().parse(raw);
-  return save(db, user, "workflow_templates", "workflow", templateInput.parse(rest), id, version);
+  const data = templateInput.parse(rest);
+  const known = (await q<{ key: string }>(db, "select key from employee_types")).map((t) => t.key);
+  const unknown = data.applies_to_types.filter((t) => !known.includes(t));
+  if (unknown.length) throw invalid("Unknown employee type.", { applies_to_types: `Unknown: ${unknown.join(", ")}` });
+  return save(db, user, "workflow_templates", "workflow", data, id, version);
 }
 
 export async function saveStage(db: Db, user: SessionUser, templateId: string, raw: unknown, id?: string) {

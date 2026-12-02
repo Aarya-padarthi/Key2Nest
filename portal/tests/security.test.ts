@@ -57,7 +57,7 @@ describe("Super Admin — access across all portal modules", () => {
     expect((await sa.raw("/api/employees", { method: "POST", body: "{}", headers: { "content-type": "application/json" }, noCsrf: true })).status).toBe(403);
     expect((await sa.send("POST", "/api/employees", { first_name: "" })).status).toBe(422);
     const before = (await row<{ n: number }>("select count(*)::int as n from audit_log where actor_user_id = $1", [sa.userId])).n;
-    const e = await sa.send("POST", "/api/employees", newEmployee({ job_category: "management", designation: "Partner" }));
+    const e = await sa.send("POST", "/api/employees", newEmployee({ record_group: "founder", designation: "Partner" }));
     expect(e.status).toBe(200);
     expect((await row<{ n: number }>("select count(*)::int as n from audit_log where actor_user_id = $1", [sa.userId])).n).toBeGreaterThan(before);
     await expect(asUser(sa.userId, (c) => c.query("delete from audit_log"))).rejects.toThrow(/permission denied/);
@@ -134,7 +134,7 @@ describe("Admin", () => {
     expect((await asUser(adminA.userId, (c) => c.query("update employees set designation = 'x' where id = $1", [E.founder]))).rowCount).toBe(0);
   });
   it("cannot create or move records into groups outside its edit scope, or edit Admin records", async () => {
-    expect((await adminA.send("POST", "/api/employees", newEmployee({ job_category: "management", designation: "Partner" }))).status).toBe(403);
+    expect((await adminA.send("POST", "/api/employees", newEmployee({ record_group: "founder", designation: "Partner" }))).status).toBe(403);
     expect((await adminA.send("POST", "/api/employees", newEmployee({ record_group: "founder" }))).status).toBe(403);
     expect((await adminA.send("POST", "/api/employees", newEmployee({ record_group: "admin" }))).status).toBe(403);
     const e = (await adminA.get(`/api/employees/${created}`)).data;

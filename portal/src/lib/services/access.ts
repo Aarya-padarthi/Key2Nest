@@ -4,7 +4,7 @@ import { z } from "zod";
 import { q, one, type Db } from "../db";
 import { audit } from "../audit";
 import { conflict, forbidden, invalid, notFound, stale } from "../errors";
-import { ACTIONS, MODULES, RECORD_GROUPS, can, type SessionUser } from "../permissions";
+import { ACTIONS, MODULES, TYPE_KEY, can, type SessionUser } from "../permissions";
 import { zOptId, zText } from "../http";
 
 /**
@@ -168,7 +168,7 @@ export async function listProfiles(db: Db): Promise<Profile[]> {
      from roles r order by r.is_active desc, r.sort, r.name`);
 }
 
-const groups = z.array(z.enum(RECORD_GROUPS)).max(4);
+const groups = z.array(z.string().regex(TYPE_KEY)).max(50);
 const zDescription = z.union([z.string().trim().max(300), z.null()]).optional().transform((v) => v ?? "");
 const profileCreate = z.object({ name: zText(60), description: zDescription, clone_from: zOptId.or(z.string().trim().max(60).nullish().transform((v) => v || null)) });
 
@@ -231,7 +231,10 @@ export async function updateProfile(db: Db, user: SessionUser, key: string, raw:
   }
   const view = i.employee_view_groups ?? before.employee_view_groups;
   const edit = i.employee_edit_groups ?? before.employee_edit_groups;
-  if (edit.some((g) => !view.includes(g))) throw invalid("A profile can only edit record groups it can view.", { employee_edit_groups: "Must be a subset of the viewable groups." });
+  const known = (await q<{ key: string }>(db, "select key from employee_types")).map((t) => t.key);
+  const unknown = view.filter((g) => !known.includes(g));
+  if (unknown.length) throw invalid("Unknown employee type.", { employee_view_groups: `Unknown: ${unknown.join(", ")}` });
+  if (edit.some((g) => !view.includes(g))) throw invalid("A profile can only edit employee types it can view.", { employee_edit_groups: "Must be a subset of the viewable groups." });
   if (i.manageable_profiles?.includes(key)) throw invalid("A profile cannot manage itself.", { manageable_profiles: "Remove this profile from the list." });
   const d = { ...i, employee_view_groups: view, employee_edit_groups: edit } as Record<string, unknown>;
   const cols = Object.keys(d).filter((c) => c !== "version" && d[c] !== undefined);
@@ -267,3 +270,57 @@ export const profileHistory = (db: Db, key: string) =>
 
 export const protectedPermissions = async (db: Db) =>
   (await q<{ p: string }>(db, "select module || '.' || action as p from permission_catalog where is_protected")).map((r) => r.p);
+
+// ───────────────────────── Employee types ─────────────────────────
+// A classification of employee records. Creating or changing a type never touches anyone's
+// security profile or permissions, and a new type is in no profile's record scope until a
+// Super Admin adds it there, so it starts visible to Super Admins only.
+export type EmployeeType = {
+  key: string; name: string; description: string; is_selectable: boolean; is_system: boolean; onboarding_not_required: boolean;
+  version: number; onboarding_state: "workflow" | "not_required" | "unconfigured"; employees: number; workflows: string[]; training: string[];
+};
+
+export const listEmployeeTypes = (db: Db) => q<EmployeeType>(db,
+  `select t.key, t.name, t.description, t.is_selectable, t.is_system, t.onboarding_not_required, t.version,
+     employee_type_onboarding_state(t.key) as onboarding_state,
+     (select count(*)::int from employees e where e.record_group = t.key and e.archived_at is null) as employees,
+     coalesce((select array_agg(w.name order by w.name) from workflow_templates w where w.is_active and t.key = any(w.applies_to_types)), '{}') as workflows,
+     coalesce((select array_agg(r.name order by r.name) from training_requirements r where r.is_active and r.archived_at is null and t.key = any(r.applies_to_types)), '{}') as training
+   from employee_types t order by t.sort, t.name`);
+
+const typeCreate = z.object({ name: zText(60), description: zDescription });
+const typeUpdate = z.object({
+  version: z.number().int().positive(), name: zText(60).optional(), description: z.union([z.string().trim().max(300), z.null()]).optional().transform((v) => (v === null ? "" : v)),
+  is_selectable: z.boolean().optional(), onboarding_not_required: z.boolean().optional(),
+});
+
+export async function createEmployeeType(db: Db, user: SessionUser, raw: unknown) {
+  if (!can(user, "access.manage")) throw forbidden();
+  const i = typeCreate.parse(raw);
+  const key = "type_" + i.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 34);
+  if (key === "type_") throw invalid("Enter a type name.", { name: "Use letters or digits." });
+  if (await one(db, "select 1 from employee_types where key = $1 or lower(name) = lower($2)", [key, i.name])) throw conflict("An employee type with this name already exists.");
+  const row = await one<{ key: string }>(db, "insert into employee_types (key, name, description, created_by) values ($1,$2,$3,$4) returning key", [key, i.name, i.description, user.id]);
+  if (!row) throw forbidden();
+  await audit(db, user, "employee_type.created", "employee_type", key, `Created employee type "${i.name}" (onboarding unconfigured; in no profile's record scope)`);
+  return row;
+}
+
+export async function updateEmployeeType(db: Db, user: SessionUser, key: string, raw: unknown) {
+  if (!can(user, "access.manage")) throw forbidden();
+  const i = typeUpdate.parse(raw);
+  const before = await one<Record<string, unknown> & { version: number; name: string }>(db, "select * from employee_types where key = $1", [key]);
+  if (!before) throw notFound("Employee type");
+  if (before.version !== i.version) throw stale();
+  const d = i as Record<string, unknown>;
+  const cols = Object.keys(d).filter((c) => c !== "version" && d[c] !== undefined);
+  if (!cols.length) return { key };
+  const after = await one<Record<string, unknown>>(db,
+    `update employee_types set ${cols.map((c, n) => `${c} = $${n + 3}`).join(", ")}, version = version + 1, updated_at = now() where key = $1 and version = $2 returning *`,
+    [key, i.version, ...cols.map((c) => d[c])]);
+  if (!after) throw stale();
+  const changes: Record<string, unknown> = {};
+  for (const c of cols) if (before[c] !== after[c]) changes[c] = { from: before[c], to: after[c] };
+  if (Object.keys(changes).length) await audit(db, user, "employee_type.updated", "employee_type", key, `Updated employee type "${after.name}" (${Object.keys(changes).join(", ")})`, changes);
+  return { key };
+}

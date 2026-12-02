@@ -34,5 +34,5 @@ export function can(user: Pick<SessionUser, "perms">, perm: Perm): boolean {
   return user.perms.includes(perm);
 }
 
-export const RECORD_GROUPS = ["founder", "admin", "loan_officer", "staff"] as const;
-export const RECORD_GROUP_LABELS: Record<string, string> = { founder: "Partners / Founders", admin: "Admins", loan_officer: "Loan Officers", staff: "Other staff" };
+/** Employee type keys are data (table employee_types); this is only their shape. */
+export const TYPE_KEY = /^[a-z][a-z0-9_]{1,40}$/;

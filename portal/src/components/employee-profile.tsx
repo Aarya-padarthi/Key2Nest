@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Db } from "@/lib/db";
-import { q } from "@/lib/db";
+import { q, one } from "@/lib/db";
 import { can, type SessionUser } from "@/lib/permissions";
 import { lookups, opts } from "@/lib/page";
 import { employeeHistory, getEmployee, getPersonnel } from "@/lib/services/employees";
@@ -27,6 +27,7 @@ export async function loadProfile(db: Db, user: SessionUser, id: string) {
     history: await employeeHistory(db, id),
     lookups: can(user, "employees.edit") ? await lookups(db) : null,
     security: await loadSecurity(db, user, id),
+    onboardingState: (await one<{ s: string }>(db, "select employee_type_onboarding_state($1) as s", [employee.record_group]))?.s ?? "unconfigured",
   };
 }
 
@@ -46,7 +47,7 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
         <span style={{ flex: 1 }} />
         {edit && p.lookups && (
           <FormButton label="Edit employee" variant="primary"
-            spec={{ title: `Edit ${e.first_name} ${e.last_name}`, fields: employeeFields(p.lookups).filter((f) => !(["offboarding", "inactive"].includes(e.employment_status) && f.name === "employment_status")),
+            spec={{ title: `Edit ${e.first_name} ${e.last_name}`, fields: employeeFields({ ...p.lookups, types: p.lookups.types.some((t) => t.value === e.record_group) ? p.lookups.types : [...p.lookups.types, { value: e.record_group, label: `${e.employee_type ?? e.record_group} (current)` }] }).filter((f) => !(["offboarding", "inactive"].includes(e.employment_status) && f.name === "employment_status")),
               url: `/api/employees/${e.id}`, method: "PATCH", extra: { version: e.version }, success: "Employee updated. Dependent views now show the new information." }}
             initial={formValues} />
         )}
@@ -70,7 +71,7 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
             <dt>Work phone</dt><dd>{e.work_phone ?? "—"}</dd>
             <dt>Joining date</dt><dd>{fmt("date", e.joining_date)}</dd>
             <dt>NMLS ID</dt><dd>{e.nmls_id ?? "—"}</dd>
-            {p.lookups && <><dt>Record belongs to</dt><dd style={{ textTransform: "capitalize" }}>{e.record_group.replace("_", " ")}</dd></>}
+            <dt>Employee Type</dt><dd>{e.employee_type ?? e.record_group}</dd>
             <dt>Responsibilities</dt><dd>{e.responsibilities ?? "—"}</dd>
           </dl>
         </section>
@@ -95,6 +96,9 @@ export function EmployeeProfile({ p, user }: { p: Awaited<ReturnType<typeof load
         </section>
       </div>
 
+      {p.lookups && p.stages.length === 0 && e.employment_status === "pending_start" && p.onboardingState === "unconfigured" && (
+        <div className="notice warn" role="note"><b>Onboarding is not configured for the employee type “{e.employee_type ?? e.record_group}”.</b> No onboarding steps were generated for this employee. Assign a workflow to this type under Workflow Configuration, or mark onboarding as not required under Employee types.</div>
+      )}
       {p.security && <SecurityPanel s={p.security} user={user} employeeId={e.id} />}
 
       {(p.stages.length > 0) && (

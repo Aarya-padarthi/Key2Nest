@@ -83,7 +83,7 @@ export function SecurityPanel({ s, user, employeeId }: { s: NonNullable<Awaited<
         : byModule.length === 0 ? <p className="muted">No effective permissions{a.status !== "active" ? " — the account is not active" : !a.role_active ? " — the profile is inactive" : ""}.</p> : (
           <dl className="dl">{byModule.map((x) => <span key={x.m} style={{ display: "contents" }}><dt>{MODULE_LABELS[x.m]}</dt><dd>{x.actions.map((v) => v.replace("_", " ")).join(", ")}</dd></span>)}</dl>
         )}
-      <p className="small muted">Record scope: {acc.user.employee_view_groups.length ? `can view ${acc.user.employee_view_groups.join(", ").replace(/_/g, " ")} records` : "own employee record only"}{acc.user.employee_edit_groups.length ? `; can edit ${acc.user.employee_edit_groups.join(", ").replace(/_/g, " ")} records` : ""}.</p>
+      <p className="small muted">Record scope (employee types): {acc.user.employee_view_groups.length ? `can view ${acc.user.employee_view_groups.join(", ").replace(/_/g, " ")}` : "own employee record only"}{acc.user.employee_edit_groups.length ? `; can edit ${acc.user.employee_edit_groups.join(", ").replace(/_/g, " ")}` : ""}. The employee&rsquo;s own type does not affect these permissions.</p>
 
       <h3 style={{ marginTop: 16 }}>Permission history</h3>
       {acc.history.length === 0 ? <p className="muted">No recorded changes.</p> : <ul className="list">{acc.history.map((h, i) => <li key={i}><span className="small">{h.summary}</span><span className="small muted nowrap">{h.actor_label ?? "system"} · {fmt("datetime", h.at)}</span></li>)}</ul>}
